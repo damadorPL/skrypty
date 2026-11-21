@@ -34,7 +34,7 @@ Responsywny pasek jednoliniowy z dynamicznym dopasowaniem segmentów do szeroko�
 - **Szczegółowe metryki tokenów (in / out / cache)** — precyzyjne rozbicie zużycia tokenów:
   `Tokens 37k (in: 2, out: 15, cache: 37k)`.
 - **Wskaźnik Cache Hit / Miss** — procent trafień w pamięć podręczną prompt cache oraz liczby tokenów obsłużonych z cache vs przetworzonych na nowo (np. `Cache: 99.9% hit (37k hit, 2 miss)` lub `⚡ 99.9% hit`).
-- **Wykorzystanie narzędzi (Tool Usage)** — sumaryczna liczba wykonanych operacji narzędziowych (`🛠️ 86 tools`), aktywne narzędzie oraz rozbicie najpopularniejszych poleceń.
+- **Wykorzystanie narzędzi (Tool Usage)** — sumaryczna liczba wykonanych operacji narzędziowych (`🛠️ 86 tools`), aktywne narzędzie oraz rozbicie na poszczególne narzędzia z dedykowanymi ikonami.
 - **Podagenci (Subagents)** — bieżący licznik uruchomionych i aktywnych instancji podagentów (`🤖 2 subagents`).
 - **Wykrywanie MCP oraz plików reguł** — automatyczne zliczanie aktywnych serwerów MCP (`4 MCPs`) i plików konfiguracyjnych projektu (`CLAUDE.md`, `GEMINI.md`, rules).
 - **Wizualny pasek Context Window** — graficzny pasek postępu zużycia tokenów z adaptacyjnymi kolorami:

@@ -48,6 +48,7 @@ Skrypt dedykowany do masowej aktualizacji samego menedżera pakietów `pip` we w
 
 ### Kluczowe właściwości:
 - Wykorzystuje ten sam zaawansowany silnik skanowania i deduplikacji środowisk Python co `clean_pip_env.py`.
+- Obsługuje środowiska zarządzane przez `uv` oraz środowiska oznaczone zgodnie z PEP 668 (`EXTERNALLY-MANAGED`).
 - Aktualizuje `pip` do najnowszego wydania za pomocą polecenia `python -m pip install --upgrade pip`.
 - Weryfikuje uprawnienia administratora na maszynie Windows.
 
