@@ -40,7 +40,7 @@ python python/clean_pip_env.py --dry-run # podgląd bez wprowadzania zmian
 
 > **Windows only** — wymaga `python.exe` i opcjonalnie Python Launcher (`py`).
 
-Wykrywa wszystkie instalacje Pythona w systemie, ostrzega o braku uprawnień Administratora i aktualizuje `pip` do najnowszej wersji w każdej z nich.
+Wykrywa wszystkie instalacje Pythona w systemie (w tym środowiska zarządzane przez `uv` oraz środowiska z oznaczeniem PEP 668), ostrzega o braku uprawnień Administratora i aktualizuje `pip` do najnowszej wersji w każdej z nich.
 
 **Wykrywanie instalacji (kolejno):**
 1. `py --list-paths` (Python Launcher for Windows)
@@ -165,7 +165,7 @@ Własny, responsywny i wysoce konfigurowalny pasek stanu (statusline) dla **Anti
 **Kluczowe możliwości:**
 - **Szczegółowe metryki tokenów** — precyzyjny licznik `Tokens X (in: X, out: X, cache: X)`.
 - **Cache Hit / Miss** — procent trafień w pamięć podręczną prompt cache oraz liczby tokenów z cache vs pominięć (np. `Cache: 99.9% hit (37k hit, 2 miss)` lub `⚡ 99.9% hit`).
-- **Narzędzia i podagenci** — wskaźnik liczby wywołań narzędzi (`🛠️ 86 tools`) oraz aktywnych podagentów (`🤖 2 subagents`).
+- **Narzędzia i podagenci** — wskaźnik liczby wywołań narzędzi (`🛠️ 86 tools`) wraz z podziałem na poszczególne narzędzia i dedykowanymi ikonami oraz licznik aktywnych podagentów (`🤖 2 subagents`).
 - **Dwa tryby układu** — wielowierszowy stacked (`--layout=stacked`, 5 poziomów metryk jak w Claude Code) oraz adaptacyjny jednoliniowy (`--layout=inline`).
 - **Dynamiczna adaptacja do szerokości okna (`terminal_width`)** — zapobiega zawijaniu wierszy w terminalu.
 - **Wizualny pasek Context Window** — graficzny pasek zużycia tokenów (`[████░░░░] 45.8%`) z kolorystyką adaptacyjną (zielony < 60%, żółty 60–85%, czerwony > 85%).
@@ -262,4 +262,44 @@ node cloudflare/apply-wp-settings.js --zone example.com --token your_cf_api_toke
 
 # Użycie niestandardowego pliku szablonu
 node cloudflare/apply-wp-settings.js --zone example.com --template ./custom-template.json
+```
+
+---
+
+## skills/cleanup-obsolete-apps
+
+> **Windows only** — skill agentowy (`SKILL.md`) wraz ze skryptem pomocniczym w Node.js (wymaga Node.js i PowerShell).
+
+Skill do bezpiecznego audytu i usuwania przestarzałych wersji aplikacji, pozostałości po aktualizacjach/instalatorach oraz osieroconych katalogów z folderu domowego użytkownika (`~`).
+
+**Zawartość:**
+- [`skills/cleanup-obsolete-apps/SKILL.md`](skills/cleanup-obsolete-apps/SKILL.md) — definicja i instrukcja workflow dla agenta (skanowanie dry-run, prezentacja wyników, wymagane potwierdzenie użytkownika, bezpieczne przeniesienie do Kosza i weryfikacja).
+- [`skills/cleanup-obsolete-apps/scripts/scan-obsolete-apps.mjs`](skills/cleanup-obsolete-apps/scripts/scan-obsolete-apps.mjs) — skrypt skanujący i czyszczący (zero zewnętrznych zależności npm).
+
+**Działanie i kategoryzacja:**
+1. Pobiera listę zainstalowanych aplikacji z rejestru Windows (`HKCU`, `HKLM`, `WOW6432Node` — klucze `Uninstall`) oraz ścieżki aktualnie uruchomionych procesów.
+2. Skanuje `~`, `~/AppData/Local`, `~/AppData/Local/Programs` oraz `~/AppData/Roaming` (pomijając symlinki/junctions oraz chronione katalogi systemowe i dane użytkownika).
+3. Grupuje znaleziska według poziomu pewności:
+   - **High (`obsolete-version`, `upgrade-leftover`)** — starsze podkatalogi `app-<wersja>` przy obecności nowszej wersji oraz pozostałości aktualizacji (`.old`, `.bak`, `staging`, `SquirrelTemp`, `temp_update`).
+   - **Medium (`orphaned-program`)** — katalogi w `AppData/Local/Programs` bez dopasowanej zainstalowanej aplikacji ani aktywnego procesu.
+   - **Low (`orphaned-data`)** — niedopasowane katalogi w `AppData/Local`, `AppData/Roaming` lub `~` (wymagają ostrożnej weryfikacji, mogą należeć do narzędzi CLI lub aplikacji portable).
+
+**Bezpieczeństwo:**
+- Domyślnie działa wyłącznie w trybie odczytu (dry-run).
+- Usuwanie (`--remove --paths-file <plik.json>`) domyślnie przenosi zatwierdzone ścieżki do **Kosza Windows** (trwałe usunięcie tylko z flagą `--permanent`).
+- Blokuje usuwanie chronionych katalogów, ścieżek spoza folderu domowego oraz folderów używanych przez uruchomione procesy.
+
+**Użycie:**
+```powershell
+# Skanowanie w trybie podglądu (dry-run)
+node skills/cleanup-obsolete-apps/scripts/scan-obsolete-apps.mjs
+
+# Wynik skanowania w formacie JSON (opcjonalnie własny katalog domowy przez --home)
+node skills/cleanup-obsolete-apps/scripts/scan-obsolete-apps.mjs --json
+
+# Przeniesienie zatwierdzonych ścieżek z pliku JSON do Kosza Windows
+node skills/cleanup-obsolete-apps/scripts/scan-obsolete-apps.mjs --remove --paths-file approved-paths.json
+
+# Trwałe usunięcie zatwierdzonych ścieżek (z pominięciem Kosza)
+node skills/cleanup-obsolete-apps/scripts/scan-obsolete-apps.mjs --remove --permanent --paths-file approved-paths.json
 ```
