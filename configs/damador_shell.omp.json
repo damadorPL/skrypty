@@ -48,7 +48,7 @@
         },
         {
           "options": {
-            "cache_duration": "30m",
+            "cache_duration": "none",
             "display_mode": "environment",
             "fetch_virtual_env": true,
             "home_enabled": true,
@@ -64,7 +64,7 @@
         },
         {
           "options": {
-            "cache_duration": "30m"
+            "cache_duration": "none"
           },
           "template": " \ue718 {{ .Full }} ",
           "foreground": "#8CC84B",
@@ -73,7 +73,7 @@
         },
         {
           "options": {
-            "cache_duration": "30m"
+            "cache_duration": "none"
           },
           "template": " \uf487 {{ .Full }} ",
           "foreground": "#F9AD00",
@@ -82,7 +82,7 @@
         },
         {
           "options": {
-            "cache_duration": "30m"
+            "cache_duration": "none"
           },
           "template": " \ue76f {{ .Full }} ",
           "foreground": "#FBF0DF",
@@ -91,7 +91,7 @@
         },
         {
           "options": {
-            "cache_duration": "30m",
+            "cache_duration": "none",
             "extensions": [
               "package-lock.json"
             ]
