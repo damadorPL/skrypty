@@ -154,6 +154,18 @@
           "foreground": "#F06292",
           "type": "ruby",
           "style": "diamond"
+        },
+        {
+          "template": " \uf308 {{ .Context }} ",
+          "foreground": "#2496ED",
+          "type": "docker",
+          "style": "diamond"
+        },
+        {
+          "template": " \u2388 {{ .Context }}{{ if .Namespace }} :: {{ .Namespace }}{{ end }} ",
+          "foreground": "#60A5FA",
+          "type": "kubectl",
+          "style": "diamond"
         }
       ],
       "newline": true
@@ -196,7 +208,7 @@
           "options": {
             "folder_icon": "\uf07b",
             "folder_separator_icon": " \uebcb ",
-            "home_icon": "home",
+            "home_icon": "\uf015",
             "style": "agnoster_full"
           },
           "leading_diamond": "<#00c7fc> \ue285 </><#ffafd2>{</>",
@@ -210,7 +222,7 @@
           "options": {
             "always_enabled": true
           },
-          "template": " \ue286 ",
+          "template": "{{ if gt .Code 0 }} \uf00d {{ .Code }}{{ end }} \ue286 ",
           "foreground": "#A9FFB4",
           "type": "status",
           "style": "plain",
