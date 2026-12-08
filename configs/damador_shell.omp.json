@@ -96,7 +96,7 @@
               "package-lock.json"
             ]
           },
-          "template": " \udb81\udef7 {{ .Full }} ",
+          "template": " \ueb29 {{ .Full }} ",
           "foreground": "#CB3837",
           "type": "npm",
           "style": "diamond"
@@ -132,7 +132,7 @@
           "options": {
             "cache_duration": "30m"
           },
-          "template": " \ue77f {{ .Full }} ",
+          "template": " \ue7b2 {{ .Full }} ",
           "foreground": "#A78BFA",
           "type": "dotnet",
           "style": "diamond"
