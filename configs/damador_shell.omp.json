@@ -96,7 +96,7 @@
               "package-lock.json"
             ]
           },
-          "template": " \ue71e {{ .Full }} ",
+          "template": " \udb81\udef7 {{ .Full }} ",
           "foreground": "#CB3837",
           "type": "npm",
           "style": "diamond"
