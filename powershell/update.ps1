@@ -1,7 +1,96 @@
-function Get-UpdateTools {
+﻿function Get-UpdateTools {
     # Set output encoding to UTF-8 to support emojis
     $oldOutputEncoding = [Console]::OutputEncoding
     [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
+    # ---------------------------------------------------------------------------
+    # Go helper functions (used by both initial install and update sections)
+    # ---------------------------------------------------------------------------
+    function Get-GoArch {
+        switch ($env:PROCESSOR_ARCHITECTURE) {
+            "AMD64" { return "amd64" }
+            "ARM64" { return "arm64" }
+            "x86"   { return "386" }
+            default { return "amd64" }
+        }
+    }
+
+    function ConvertTo-NormalizedVersion {
+        param([string]$VersionString)
+        if ($VersionString -match '^(\d+\.\d+)(?:\.(\d+))?') {
+            $patch = if ($Matches[2]) { $Matches[2] } else { "0" }
+            return [version]"$($Matches[1]).$patch"
+        }
+        return $null
+    }
+
+    function Get-GoLatestRelease {
+        $arch = Get-GoArch
+        $releases = Invoke-RestMethod -Uri "https://go.dev/dl/?mode=json" -ErrorAction Stop
+        $latestRelease = $releases | Where-Object { $_.stable -eq $true } | Select-Object -First 1
+        if (-not $latestRelease) {
+            throw "Could not find any stable Go releases."
+        }
+
+        $fileEntry = $latestRelease.files | Where-Object {
+            $_.os -eq 'windows' -and $_.arch -eq $arch -and $_.kind -eq 'installer'
+        } | Select-Object -First 1
+
+        if (-not $fileEntry) {
+            throw "Could not find Windows $arch MSI installer for $($latestRelease.version)."
+        }
+
+        return [PSCustomObject]@{
+            Version  = $latestRelease.version -replace '^go', ''
+            Filename = $fileEntry.filename
+            Sha256   = $fileEntry.sha256
+            Url      = "https://go.dev/dl/$($fileEntry.filename)"
+        }
+    }
+
+    function Install-GoRelease {
+        param([Parameter(Mandatory)]$Release)
+
+        $tempMsi = Join-Path $env:TEMP $Release.Filename
+        $oldProgressPref = $ProgressPreference
+        try {
+            $ProgressPreference = 'SilentlyContinue'
+            Invoke-WebRequest -Uri $Release.Url -OutFile $tempMsi -UseBasicParsing -ErrorAction Stop
+            $ProgressPreference = $oldProgressPref
+
+            $actualHash = (Get-FileHash -Path $tempMsi -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+            if ($Release.Sha256 -and $actualHash -ne $Release.Sha256.ToLowerInvariant()) {
+                throw "SHA256 checksum mismatch for $($Release.Filename) (expected $($Release.Sha256), got $actualHash)."
+            }
+
+            $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+                [Security.Principal.WindowsBuiltInRole]::Administrator
+            )
+            $startParams = @{
+                FilePath     = "msiexec.exe"
+                ArgumentList = "/i `"$tempMsi`" /quiet /norestart"
+                Wait         = $true
+                PassThru     = $true
+            }
+            if (-not $isAdmin) {
+                $startParams.Verb = "RunAs"
+            }
+
+            $proc = Start-Process @startParams
+            if ($proc.ExitCode -ne 0) {
+                throw "msiexec exited with code $($proc.ExitCode)."
+            }
+
+            $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+            $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+            $env:Path = (@($machinePath, $userPath) | Where-Object { $_ }) -join ';'
+        } finally {
+            $ProgressPreference = $oldProgressPref
+            if (Test-Path $tempMsi) {
+                Remove-Item -Path $tempMsi -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
 
     # ---------------------------------------------------------------------------
     # Install missing tools before updating
@@ -36,6 +125,12 @@ function Get-UpdateTools {
             Command    = "agy"
             InstallCmd = { Invoke-RestMethod https://antigravity.google/cli/install.ps1 | Invoke-Expression }
             DocsUrl    = "https://antigravity.google/docs/cli/reference"
+        },
+        @{
+            Name       = "go"
+            Command    = "go"
+            InstallCmd = { Install-GoRelease -Release (Get-GoLatestRelease) }
+            DocsUrl    = "https://go.dev/doc/install"
         }
     )
 
@@ -252,6 +347,41 @@ function Get-UpdateTools {
     } catch {
         Write-Progress -Activity "Checking Antigravity CLI" -Completed
         Write-Host "❌ Could not check/update Antigravity CLI (agy): $($_.Exception.Message)" -ForegroundColor Red
+    }
+
+    # ---------------------------------------------------------------------------
+    # Go
+    # ---------------------------------------------------------------------------
+    Write-SectionHeader "Go"
+    try {
+        $rawGoVersion = (go version 2>$null | Out-String).Trim()
+        $currentGoVersion = if ($rawGoVersion -match 'go(\d+\.\d+(?:\.\d+)?)') { $Matches[1] } else { $null }
+        if ($currentGoVersion) {
+            Write-Host "Installed Version: $currentGoVersion" -ForegroundColor Gray
+        }
+        Write-Host "🔍 Checking for Go updates..." -ForegroundColor Gray
+
+        $latestRelease = Get-GoLatestRelease
+        $latestGoVersion = $latestRelease.Version
+        $currentVerObj = ConvertTo-NormalizedVersion $currentGoVersion
+        $latestVerObj = ConvertTo-NormalizedVersion $latestGoVersion
+
+        if (-not $currentVerObj -or $currentVerObj -lt $latestVerObj) {
+            Write-Host "Latest Version:    $latestGoVersion" -ForegroundColor Gray
+            Write-Host "⚠️  Newer version available ($latestGoVersion). Updating Go..." -ForegroundColor Yellow
+            Write-Progress -Activity "Updating Go" -Status "Downloading and installing Go $latestGoVersion..." -PercentComplete -1
+            Install-GoRelease -Release $latestRelease
+            Write-Progress -Activity "Updating Go" -Completed
+
+            $rawNewGo = (go version 2>$null | Out-String).Trim()
+            $newGoVersion = if ($rawNewGo -match 'go(\d+\.\d+(?:\.\d+)?)') { $Matches[1] } else { $latestGoVersion }
+            Write-Host "✅ Go updated successfully ($currentGoVersion -> $newGoVersion)." -ForegroundColor Green
+        } else {
+            Write-Host "✅ Go is already up to date." -ForegroundColor Green
+        }
+    } catch {
+        Write-Progress -Activity "Updating Go" -Completed
+        Write-Host "❌ Could not check/update Go: $($_.Exception.Message)" -ForegroundColor Red
     }
 
     # ---------------------------------------------------------------------------

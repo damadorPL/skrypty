@@ -19,6 +19,7 @@ Skrypt definiuje funkcję `Get-UpdateTools`, która automatyzuje proces weryfika
      - `bun` (kompleksowy runtime JavaScript / TypeScript)
      - `claude` (Claude Code CLI)
      - `agy` (Google Antigravity CLI)
+     - `go` (język programowania Go)
    - W przypadku wykrycia braku któregokolwiek z narzędzi, skrypt automatycznie pobiera je i instaluje z oficjalnych skryptów instalacyjnych dostawców.
 
 2. **Inteligentna weryfikacja i aktualizacja narzędzi**
@@ -27,6 +28,7 @@ Skrypt definiuje funkcję `Get-UpdateTools`, która automatyzuje proces weryfika
    - **Bun** — porównuje zainstalowaną wersję z rejestrem i wykonuje `bun upgrade` ze wskaźnikiem postępu.
    - **Claude Code (`@anthropic-ai/claude-code`)** — sprawdza rejestr npm i aktualizuje narzędzie komendą `claude update`.
    - **Antigravity CLI (`agy`)** — sprawdza i aktualizuje CLI za pomocą natywnego mechanizmu `agy update`.
+   - **Go (`go`)** — sprawdza najnowszą stabilną wersję z oficjalnego API (`go.dev/dl/?mode=json`), weryfikuje sumę kontrolną SHA256 i instaluje/aktualizuje pakiet za pomocą oficjalnego instalatora MSI.
 
 3. **Globalne pakiety npm**
    - Skanuje pakiety zainstalowane globalnie (`npm list -g --depth=0`).
