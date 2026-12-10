@@ -354,7 +354,8 @@
     # ---------------------------------------------------------------------------
     Write-SectionHeader "Go"
     try {
-        $rawGoVersion = (go version 2>$null | Out-String).Trim()
+        $goCmd = Get-Command "go" -ErrorAction SilentlyContinue
+        $rawGoVersion = if ($goCmd) { (& $goCmd.Source version 2>$null | Out-String).Trim() } else { "" }
         $currentGoVersion = if ($rawGoVersion -match 'go(\d+\.\d+(?:\.\d+)?)') { $Matches[1] } else { $null }
         if ($currentGoVersion) {
             Write-Host "Installed Version: $currentGoVersion" -ForegroundColor Gray
