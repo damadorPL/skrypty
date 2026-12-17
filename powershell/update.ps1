@@ -386,6 +386,17 @@
     }
 
     # ---------------------------------------------------------------------------
+    # PHP & Composer (imported from php-composer.ps1 if present)
+    # ---------------------------------------------------------------------------
+    $phpComposerScript = Join-Path $PSScriptRoot "php-composer.ps1"
+    if (Test-Path $phpComposerScript) {
+        . $phpComposerScript
+        if (Get-Command "Update-PhpAndComposer" -ErrorAction SilentlyContinue) {
+            Update-PhpAndComposer -Embedded
+        }
+    }
+
+    # ---------------------------------------------------------------------------
     # NPM Global Packages
     # ---------------------------------------------------------------------------
     Write-SectionHeader "NPM Global Packages"
