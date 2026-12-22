@@ -109,7 +109,10 @@ Get-UpdateTools
 
 > **Windows only** — wymaga programu PowerShell 5.1+ lub PowerShell 7+ oraz połączenia z internetem.
 
-Skrypt definiuje funkcję `Update-PhpAndComposer` (instalacja i aktualizacja **PHP** z `windows.php.net` z weryfikacją SHA256 oraz **Composera** z `getcomposer.org/versions`).
+Skrypt definiuje funkcję `Update-PhpAndComposer` — instalacja i aktualizacja **PHP** oraz **Composera**:
+
+- **PHP** — wykrywa instalacje zarządzane przez **WinGet** (w tym junction `C:\Program Files\PHP\current` → `WinGet\Packages\PHP.PHP.*`): przy aktualizacji tej samej gałęzi wykonuje kopię `php.ini`, uruchamia `winget upgrade` i przywraca `php.ini`. Dla pozostałych gałęzi / nowych instalacji pobiera archiwum z `windows.php.net` z weryfikacją SHA256.
+- **Composer** — rozpoznaje instalacje **ComposerSetup** (`C:\ProgramData\ComposerSetup\bin`) oraz standalone; aktualizuje przez `composer self-update` (z podniesieniem uprawnień UAC w razie potrzeby) lub instaluje z `getcomposer.org/versions`.
 
 ```powershell
 # Bezpośrednie uruchomienie (interaktywne menu)
