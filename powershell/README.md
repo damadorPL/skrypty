@@ -122,12 +122,3 @@ Skrypt definiuje funkcję `Update-PhpAndComposer` — instalacja i aktualizacja 
 Update-PhpAndComposer -PhpBranch 8.4 -ComposerChannel stable
 Update-PhpAndComposer -NonInteractive
 ```
-
----
-
-## Czego NIE wrzucać do repozytorium
-
-- `%TEMP%\oh-my-posh-cache.ps1` (generowany cache inicjalizacji)
-- `omp.cache` i `pwsh.*.omp.cache` z katalogu cache Oh My Posh
-- `ConsoleHost_history.txt` (historia poleceń PSReadLine)
-- stare archiwa backupów (`*.zip`, `*.bak`)
