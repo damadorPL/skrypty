@@ -78,19 +78,19 @@ Własny motyw Oh My Posh (`version: 4`) z:
 
 > **Windows only** — wymaga programu PowerShell 5.1+ lub PowerShell 7+ oraz połączenia z internetem.
 
-Skrypt definiuje funkcję `Get-UpdateTools`, która automatyzuje weryfikację, instalację oraz aktualizację zestawu narzędzi deweloperskich:
+Skrypt definiuje funkcję `Get-UpdateTools`, która automatyzuje weryfikację, instalację oraz aktualizację narzędzi podzielonych na dwie grupy:
 
-1. **Automatyczna instalacja brakujących narzędzi**: `uv`, `pnpm`, `bun`, `claude`, `agy`, `go`
-2. **Inteligentna weryfikacja i aktualizacja**:
+1. **Programming Tools**:
    - `uv` (`uv self update --dry-run` + pasek postępu)
    - `pnpm` (`pnpm self-update` + fallback `install.ps1`)
    - `bun` (`bun upgrade`)
+   - `go` (oficjalne API `go.dev/dl/?mode=json`, weryfikacja SHA256, instalator MSI)
+   - **PHP i Composer** — automatycznie importuje `php-composer.ps1` i uruchamia `Update-PhpAndComposer -Embedded`
+   - **Globalne pakiety npm** (`npm list -g --depth=0`, aktualizacja przestarzałych do `@latest` + tabela podsumowująca)
+2. **Agent Harnesses**:
    - `claude` (`@anthropic-ai/claude-code` → `claude update`)
    - `agy` (`agy update`)
-   - `go` (oficjalne API `go.dev/dl/?mode=json`, weryfikacja SHA256, instalator MSI)
-3. **Globalne pakiety npm** (`npm list -g --depth=0`, aktualizacja przestarzałych do `@latest` + tabela podsumowująca)
-4. **PHP i Composer** — automatycznie importuje `php-composer.ps1` i uruchamia `Update-PhpAndComposer -Embedded`
-5. **Deduplikacja zmiennej środowiskowej `Path`** (gałąź użytkownika)
+3. **Deduplikacja zmiennej środowiskowej `Path`** (gałąź użytkownika)
 
 Użycie:
 

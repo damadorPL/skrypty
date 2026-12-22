@@ -96,6 +96,7 @@
     # Install missing tools before updating
     # ---------------------------------------------------------------------------
     $toolsToCheck = @(
+        # Programming Tools
         @{
             Name       = "uv"
             Command    = "uv"
@@ -115,6 +116,13 @@
             DocsUrl    = "https://bun.com/docs/installation#windows"
         },
         @{
+            Name       = "go"
+            Command    = "go"
+            InstallCmd = { Install-GoRelease -Release (Get-GoLatestRelease) }
+            DocsUrl    = "https://go.dev/doc/install"
+        },
+        # Agent Harnesses
+        @{
             Name       = "claude"
             Command    = "claude"
             InstallCmd = { Invoke-RestMethod https://claude.ai/install.ps1 | Invoke-Expression }
@@ -125,12 +133,6 @@
             Command    = "agy"
             InstallCmd = { Invoke-RestMethod https://antigravity.google/cli/install.ps1 | Invoke-Expression }
             DocsUrl    = "https://antigravity.google/docs/cli/reference"
-        },
-        @{
-            Name       = "go"
-            Command    = "go"
-            InstallCmd = { Install-GoRelease -Release (Get-GoLatestRelease) }
-            DocsUrl    = "https://go.dev/doc/install"
         }
     )
 
@@ -148,7 +150,14 @@
         }
     }
 
-    # Helper function for consistent headers
+    # Helper functions for consistent headers
+    function Write-GroupHeader {
+        param([string]$Title)
+        Write-Host "`n==================================================" -ForegroundColor Magenta
+        Write-Host "  $Title" -ForegroundColor Magenta
+        Write-Host "==================================================" -ForegroundColor Magenta
+    }
+
     function Write-SectionHeader {
         param([string]$Title)
         Write-Host "`n--------------------------------------------------"
@@ -175,6 +184,11 @@
         $script = Invoke-RestMethod -Uri $Uri -ErrorAction Stop
         Invoke-Expression $script
     }
+
+    # ===========================================================================
+    # PROGRAMMING TOOLS
+    # ===========================================================================
+    Write-GroupHeader "PROGRAMMING TOOLS"
 
     # ---------------------------------------------------------------------------
     # UV (Global Installation)
@@ -290,6 +304,152 @@
     }
 
     # ---------------------------------------------------------------------------
+    # Go
+    # ---------------------------------------------------------------------------
+    Write-SectionHeader "Go"
+    try {
+        $goCmd = Get-Command "go" -ErrorAction SilentlyContinue
+        $rawGoVersion = if ($goCmd) { (& $goCmd.Source version 2>$null | Out-String).Trim() } else { "" }
+        $currentGoVersion = if ($rawGoVersion -match 'go(\d+\.\d+(?:\.\d+)?)') { $Matches[1] } else { $null }
+        if ($currentGoVersion) {
+            Write-Host "Installed Version: $currentGoVersion" -ForegroundColor Gray
+        }
+        Write-Host "🔍 Checking for Go updates..." -ForegroundColor Gray
+
+        $latestRelease = Get-GoLatestRelease
+        $latestGoVersion = $latestRelease.Version
+        $currentVerObj = ConvertTo-NormalizedVersion $currentGoVersion
+        $latestVerObj = ConvertTo-NormalizedVersion $latestGoVersion
+
+        if (-not $currentVerObj -or $currentVerObj -lt $latestVerObj) {
+            Write-Host "Latest Version:    $latestGoVersion" -ForegroundColor Gray
+            Write-Host "⚠️  Newer version available ($latestGoVersion). Updating Go..." -ForegroundColor Yellow
+            Write-Progress -Activity "Updating Go" -Status "Downloading and installing Go $latestGoVersion..." -PercentComplete -1
+            Install-GoRelease -Release $latestRelease
+            Write-Progress -Activity "Updating Go" -Completed
+
+            $rawNewGo = (go version 2>$null | Out-String).Trim()
+            $newGoVersion = if ($rawNewGo -match 'go(\d+\.\d+(?:\.\d+)?)') { $Matches[1] } else { $latestGoVersion }
+            Write-Host "✅ Go updated successfully ($currentGoVersion -> $newGoVersion)." -ForegroundColor Green
+        } else {
+            Write-Host "✅ Go is already up to date." -ForegroundColor Green
+        }
+    } catch {
+        Write-Progress -Activity "Updating Go" -Completed
+        Write-Host "❌ Could not check/update Go: $($_.Exception.Message)" -ForegroundColor Red
+    }
+
+    # ---------------------------------------------------------------------------
+    # PHP & Composer (imported from php-composer.ps1 if present)
+    # ---------------------------------------------------------------------------
+    $phpComposerScript = Join-Path $PSScriptRoot "php-composer.ps1"
+    if (Test-Path $phpComposerScript) {
+        . $phpComposerScript
+        if (Get-Command "Update-PhpAndComposer" -ErrorAction SilentlyContinue) {
+            Update-PhpAndComposer -Embedded
+        }
+    }
+
+    # ---------------------------------------------------------------------------
+    # NPM Global Packages
+    # ---------------------------------------------------------------------------
+    Write-SectionHeader "NPM Global Packages"
+    try {
+        Write-Host "🔍 Fetching global package list..." -ForegroundColor Gray
+        $npmListJson = npm list -g --depth=0 --json 2>$null
+        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrEmpty($npmListJson)) {
+            Write-Host "⚠️  No global npm packages found or npm list failed." -ForegroundColor Yellow
+        } else {
+            $packagesObj = $npmListJson | ConvertFrom-Json
+            $dependencies = $packagesObj.dependencies
+
+            if ($dependencies) {
+                $results = [System.Collections.Generic.List[PSObject]]::new()
+                $anyUpdated = $false
+
+                foreach ($pkgName in $dependencies.PSObject.Properties.Name) {
+                    $currentVersion = $dependencies.$pkgName.version
+                    if (-not $currentVersion) { continue }
+
+                    # Fetch latest version & last modified date
+                    $viewData = npm view $pkgName version time.modified --json 2>$null
+                    if ($viewData) {
+                        $info = $viewData | ConvertFrom-Json
+                        $latestVersion = $info.version
+                        $modifiedStr = $info.'time.modified'
+
+                        if ($modifiedStr) {
+                            $lastModified = [DateTime]$modifiedStr
+                            $ageSpan = (Get-Date) - $lastModified
+
+                            if ($ageSpan.TotalDays -lt 1) {
+                                $age = "{0:N0} hours ago" -f $ageSpan.TotalHours
+                            } elseif ($ageSpan.TotalDays -lt 30) {
+                                $age = "{0:N0} days ago" -f $ageSpan.TotalDays
+                            } else {
+                                $age = "{0:N0} months ago" -f ($ageSpan.TotalDays / 30)
+                            }
+                        } else {
+                            $lastModified = "Unknown"
+                            $age = "Unknown"
+                        }
+                    } else {
+                        $latestVersion = "Unknown"
+                        $lastModified = "Unknown"
+                        $age = "Unknown"
+                    }
+
+                    $isOutdated = $false
+                    try {
+                        if ($latestVersion -ne "Unknown" -and [version]$currentVersion -lt [version]$latestVersion) {
+                            $isOutdated = $true
+                        }
+                    } catch {
+                        if ($latestVersion -ne "Unknown" -and $currentVersion -ne $latestVersion) {
+                            $isOutdated = $true
+                        }
+                    }
+
+                    if ($isOutdated) {
+                        Write-Host "⚠️  Updating $pkgName from $currentVersion to $latestVersion..." -ForegroundColor Yellow
+                        Write-Progress -Activity "Updating Global NPM Packages" -Status "Installing $pkgName@latest..." -PercentComplete -1
+                        npm install -g "$pkgName@latest" 2>$null | Out-Null
+                        Write-Progress -Activity "Updating Global NPM Packages" -Completed
+                        $currentVersion = $latestVersion
+                        $anyUpdated = $true
+                    }
+
+                    $results.Add([PSCustomObject]@{
+                        "Package Name"      = $pkgName
+                        "Installed Version" = $currentVersion
+                        "Latest Version"    = $latestVersion
+                        "Last Published"    = if ($lastModified -is [DateTime]) { $lastModified.ToString("yyyy-MM-dd HH:mm") } else { $lastModified }
+                        "Age of Update"     = $age
+                    })
+                }
+
+                if ($anyUpdated) {
+                    Write-Host "✅ Global packages updated successfully." -ForegroundColor Green
+                } else {
+                    Write-Host "✅ All npm global packages are already up to date." -ForegroundColor Green
+                }
+
+                $results | Format-Table -AutoSize
+            } else {
+                Write-Host "⚠️  No global npm packages found." -ForegroundColor Yellow
+            }
+        }
+    } catch {
+        Write-Progress -Activity "Updating Global NPM Packages" -Completed
+        Write-Host "❌ Could not check/update npm global packages: $($_.Exception.Message)" -ForegroundColor Red
+    }
+
+    # ===========================================================================
+    # AGENT HARNESSES
+    # ===========================================================================
+    Write-GroupHeader "AGENT HARNESSES"
+
+    # ---------------------------------------------------------------------------
     # Claude Code
     # ---------------------------------------------------------------------------
     Write-SectionHeader "Claude Code"
@@ -347,148 +507,6 @@
     } catch {
         Write-Progress -Activity "Checking Antigravity CLI" -Completed
         Write-Host "❌ Could not check/update Antigravity CLI (agy): $($_.Exception.Message)" -ForegroundColor Red
-    }
-
-    # ---------------------------------------------------------------------------
-    # Go
-    # ---------------------------------------------------------------------------
-    Write-SectionHeader "Go"
-    try {
-        $goCmd = Get-Command "go" -ErrorAction SilentlyContinue
-        $rawGoVersion = if ($goCmd) { (& $goCmd.Source version 2>$null | Out-String).Trim() } else { "" }
-        $currentGoVersion = if ($rawGoVersion -match 'go(\d+\.\d+(?:\.\d+)?)') { $Matches[1] } else { $null }
-        if ($currentGoVersion) {
-            Write-Host "Installed Version: $currentGoVersion" -ForegroundColor Gray
-        }
-        Write-Host "🔍 Checking for Go updates..." -ForegroundColor Gray
-
-        $latestRelease = Get-GoLatestRelease
-        $latestGoVersion = $latestRelease.Version
-        $currentVerObj = ConvertTo-NormalizedVersion $currentGoVersion
-        $latestVerObj = ConvertTo-NormalizedVersion $latestGoVersion
-
-        if (-not $currentVerObj -or $currentVerObj -lt $latestVerObj) {
-            Write-Host "Latest Version:    $latestGoVersion" -ForegroundColor Gray
-            Write-Host "⚠️  Newer version available ($latestGoVersion). Updating Go..." -ForegroundColor Yellow
-            Write-Progress -Activity "Updating Go" -Status "Downloading and installing Go $latestGoVersion..." -PercentComplete -1
-            Install-GoRelease -Release $latestRelease
-            Write-Progress -Activity "Updating Go" -Completed
-
-            $rawNewGo = (go version 2>$null | Out-String).Trim()
-            $newGoVersion = if ($rawNewGo -match 'go(\d+\.\d+(?:\.\d+)?)') { $Matches[1] } else { $latestGoVersion }
-            Write-Host "✅ Go updated successfully ($currentGoVersion -> $newGoVersion)." -ForegroundColor Green
-        } else {
-            Write-Host "✅ Go is already up to date." -ForegroundColor Green
-        }
-    } catch {
-        Write-Progress -Activity "Updating Go" -Completed
-        Write-Host "❌ Could not check/update Go: $($_.Exception.Message)" -ForegroundColor Red
-    }
-
-    # ---------------------------------------------------------------------------
-    # PHP & Composer (imported from php-composer.ps1 if present)
-    # ---------------------------------------------------------------------------
-    $phpComposerScript = Join-Path $PSScriptRoot "php-composer.ps1"
-    if (Test-Path $phpComposerScript) {
-        . $phpComposerScript
-        if (Get-Command "Update-PhpAndComposer" -ErrorAction SilentlyContinue) {
-            Update-PhpAndComposer -Embedded
-        }
-    }
-
-    # ---------------------------------------------------------------------------
-    # NPM Global Packages
-    # ---------------------------------------------------------------------------
-    Write-SectionHeader "NPM Global Packages"
-    try {
-        Write-Host "🔍 Fetching global package list..." -ForegroundColor Gray
-        $npmListJson = npm list -g --depth=0 --json 2>$null
-        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrEmpty($npmListJson)) {
-            Write-Host "⚠️  No global npm packages found or npm list failed." -ForegroundColor Yellow
-            return
-        }
-
-        $packagesObj = $npmListJson | ConvertFrom-Json
-        $dependencies = $packagesObj.dependencies
-
-        if ($dependencies) {
-            $results = [System.Collections.Generic.List[PSObject]]::new()
-            $anyUpdated = $false
-
-            foreach ($pkgName in $dependencies.PSObject.Properties.Name) {
-                $currentVersion = $dependencies.$pkgName.version
-                if (-not $currentVersion) { continue }
-
-                # Fetch latest version & last modified date
-                $viewData = npm view $pkgName version time.modified --json 2>$null
-                if ($viewData) {
-                    $info = $viewData | ConvertFrom-Json
-                    $latestVersion = $info.version
-                    $modifiedStr = $info.'time.modified'
-                    
-                    if ($modifiedStr) {
-                        $lastModified = [DateTime]$modifiedStr
-                        $ageSpan = (Get-Date) - $lastModified
-                        
-                        if ($ageSpan.TotalDays -lt 1) {
-                            $age = "{0:N0} hours ago" -f $ageSpan.TotalHours
-                        } elseif ($ageSpan.TotalDays -lt 30) {
-                            $age = "{0:N0} days ago" -f $ageSpan.TotalDays
-                        } else {
-                            $age = "{0:N0} months ago" -f ($ageSpan.TotalDays / 30)
-                        }
-                    } else {
-                        $lastModified = "Unknown"
-                        $age = "Unknown"
-                    }
-                } else {
-                    $latestVersion = "Unknown"
-                    $lastModified = "Unknown"
-                    $age = "Unknown"
-                }
-
-                $isOutdated = $false
-                try {
-                    if ($latestVersion -ne "Unknown" -and [version]$currentVersion -lt [version]$latestVersion) {
-                        $isOutdated = $true
-                    }
-                } catch {
-                    if ($latestVersion -ne "Unknown" -and $currentVersion -ne $latestVersion) {
-                        $isOutdated = $true
-                    }
-                }
-
-                if ($isOutdated) {
-                    Write-Host "⚠️  Updating $pkgName from $currentVersion to $latestVersion..." -ForegroundColor Yellow
-                    Write-Progress -Activity "Updating Global NPM Packages" -Status "Installing $pkgName@latest..." -PercentComplete -1
-                    npm install -g "$pkgName@latest" 2>$null | Out-Null
-                    Write-Progress -Activity "Updating Global NPM Packages" -Completed
-                    $currentVersion = $latestVersion
-                    $anyUpdated = $true
-                }
-
-                $results.Add([PSCustomObject]@{
-                    "Package Name"      = $pkgName
-                    "Installed Version" = $currentVersion
-                    "Latest Version"    = $latestVersion
-                    "Last Published"    = if ($lastModified -is [DateTime]) { $lastModified.ToString("yyyy-MM-dd HH:mm") } else { $lastModified }
-                    "Age of Update"     = $age
-                })
-            }
-
-            if ($anyUpdated) {
-                Write-Host "✅ Global packages updated successfully." -ForegroundColor Green
-            } else {
-                Write-Host "✅ All npm global packages are already up to date." -ForegroundColor Green
-            }
-
-            $results | Format-Table -AutoSize
-        } else {
-            Write-Host "⚠️  No global npm packages found." -ForegroundColor Yellow
-        }
-    } catch {
-        Write-Progress -Activity "Updating Global NPM Packages" -Completed
-        Write-Host "❌ Could not check/update npm global packages: $($_.Exception.Message)" -ForegroundColor Red
     }
 
     # Deduplicate User PATH if any duplicates exist
