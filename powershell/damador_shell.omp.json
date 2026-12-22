@@ -1,15 +1,60 @@
 {
   "$schema": "https://raw.githubusercontent.com/JanDeDobbeleer/oh-my-posh/main/themes/schema.json",
+  "palette": {
+    "white": "#ffffff",
+    "pink": "#ffafd2",
+    "mint": "#A9FFB4",
+    "red": "#ef5350",
+    "cream": "#FEF5ED"
+  },
   "transient_prompt": {
     "template": "\ue285 ",
-    "foreground": "#FEF5ED",
+    "foreground": "p:cream",
+    "foreground_templates": [
+      "{{ if gt .Code 0 }}p:red{{ end }}",
+      "{{ if eq .Code 0 }}p:mint{{ end }}"
+    ],
     "background": "transparent"
   },
   "upgrade": {
     "auto": false,
-    "notice": false
+    "notice": false,
+    "interval": "168h",
+    "source": "cdn"
   },
+  "shell_integration": true,
+  "streaming": 100,
   "console_title_template": "{{ .Folder }}",
+  "tooltips_action": "extend",
+  "tooltips": [
+    {
+      "tips": [
+        "docker",
+        "docker-compose",
+        "dc"
+      ],
+      "placeholder": " ... ",
+      "options": {
+        "display_mode": "files"
+      },
+      "template": " \uf308 {{ .Context }} ",
+      "foreground": "#2496ED",
+      "type": "docker",
+      "style": "diamond"
+    },
+    {
+      "tips": [
+        "kubectl",
+        "k",
+        "helm"
+      ],
+      "placeholder": " ... ",
+      "template": " \u2388 {{ .Context }}{{ if .Namespace }} :: {{ .Namespace }}{{ end }} ",
+      "foreground": "#60A5FA",
+      "type": "kubectl",
+      "style": "diamond"
+    }
+  ],
   "blocks": [
     {
       "type": "prompt",
@@ -20,14 +65,14 @@
             "display_host": true
           },
           "leading_diamond": "<#ff70a6> \ue200 </>",
-          "template": "{{ .UserName }} <#ffffff>on</> {{ .HostName }}",
+          "template": "{{ .UserName }} <p:white>on</> {{ .HostName }}",
           "foreground": "#ffbebc",
           "type": "session",
           "style": "diamond"
         },
         {
           "options": {
-            "time_format": "Monday <#ffffff>at</> 15:04"
+            "time_format": "Monday <p:white>at</> 15:04"
           },
           "template": " {{ .CurrentDate | date .Format }} ",
           "foreground": "#bc93ff",
@@ -35,10 +80,10 @@
           "style": "diamond"
         },
         {
+          "placeholder": " ... ",
           "options": {
             "branch_icon": "\ue725 ",
             "fetch_stash_count": true,
-            "fetch_status": true,
             "fetch_upstream_icon": true
           },
           "template": " {{ .UpstreamIcon }}{{ .HEAD }}{{if .BranchStatus }} {{ .BranchStatus }}{{ end }}{{ if .Working.Changed }} \uf044 {{ .Working.String }}{{ end }}{{ if and (.Working.Changed) (.Staging.Changed) }} |{{ end }}{{ if .Staging.Changed }} \uf046 {{ .Staging.String }}{{ end }}{{ if gt .StashCount 0 }} \ueb4b {{ .StashCount }}{{ end }} ",
@@ -47,8 +92,11 @@
           "style": "diamond"
         },
         {
+          "cache": {
+            "duration": "30m",
+            "strategy": "folder"
+          },
           "options": {
-            "cache_duration": "none",
             "display_mode": "environment",
             "fetch_virtual_env": true,
             "home_enabled": true,
@@ -63,8 +111,9 @@
           "style": "diamond"
         },
         {
-          "options": {
-            "cache_duration": "none"
+          "cache": {
+            "duration": "30m",
+            "strategy": "folder"
           },
           "template": " \ue718 {{ .Full }} ",
           "foreground": "#8CC84B",
@@ -72,8 +121,9 @@
           "style": "diamond"
         },
         {
-          "options": {
-            "cache_duration": "none"
+          "cache": {
+            "duration": "30m",
+            "strategy": "folder"
           },
           "template": " \uf487 {{ .Full }} ",
           "foreground": "#F9AD00",
@@ -81,8 +131,9 @@
           "style": "diamond"
         },
         {
-          "options": {
-            "cache_duration": "none"
+          "cache": {
+            "duration": "30m",
+            "strategy": "folder"
           },
           "template": " \ue76f {{ .Full }} ",
           "foreground": "#FBF0DF",
@@ -90,8 +141,11 @@
           "style": "diamond"
         },
         {
+          "cache": {
+            "duration": "30m",
+            "strategy": "folder"
+          },
           "options": {
-            "cache_duration": "none",
             "extensions": [
               "package-lock.json"
             ]
@@ -102,8 +156,9 @@
           "style": "diamond"
         },
         {
-          "options": {
-            "cache_duration": "30m"
+          "cache": {
+            "duration": "30m",
+            "strategy": "folder"
           },
           "template": " \ue627 {{ .Full }} ",
           "foreground": "#7FD5EA",
@@ -111,8 +166,9 @@
           "style": "diamond"
         },
         {
-          "options": {
-            "cache_duration": "30m"
+          "cache": {
+            "duration": "30m",
+            "strategy": "folder"
           },
           "template": " \ue7a8 {{ .Full }} ",
           "foreground": "#FFA07A",
@@ -120,8 +176,9 @@
           "style": "diamond"
         },
         {
-          "options": {
-            "cache_duration": "30m"
+          "cache": {
+            "duration": "30m",
+            "strategy": "folder"
           },
           "template": " \ue256 {{ .Full }} ",
           "foreground": "#FF8A65",
@@ -129,8 +186,9 @@
           "style": "diamond"
         },
         {
-          "options": {
-            "cache_duration": "30m"
+          "cache": {
+            "duration": "30m",
+            "strategy": "folder"
           },
           "template": " \ue7b2 {{ .Full }} ",
           "foreground": "#A78BFA",
@@ -138,8 +196,9 @@
           "style": "diamond"
         },
         {
-          "options": {
-            "cache_duration": "30m"
+          "cache": {
+            "duration": "30m",
+            "strategy": "folder"
           },
           "template": " \ue608 {{ .Full }} ",
           "foreground": "#9DA9E8",
@@ -147,27 +206,13 @@
           "style": "diamond"
         },
         {
-          "options": {
-            "cache_duration": "30m"
+          "cache": {
+            "duration": "30m",
+            "strategy": "folder"
           },
           "template": " \ue23e {{ .Full }} ",
           "foreground": "#F06292",
           "type": "ruby",
-          "style": "diamond"
-        },
-        {
-          "options": {
-            "display_mode": "files"
-          },
-          "template": " \uf308 {{ .Context }} ",
-          "foreground": "#2496ED",
-          "type": "docker",
-          "style": "diamond"
-        },
-        {
-          "template": " \u2388 {{ .Context }}{{ if .Namespace }} :: {{ .Namespace }}{{ end }} ",
-          "foreground": "#60A5FA",
-          "type": "kubectl",
           "style": "diamond"
         }
       ],
@@ -182,8 +227,8 @@
             "style": "dallas",
             "threshold": 500
           },
-          "template": " {{ .FormattedMs }}s <#ffffff>\ue601</>",
-          "foreground": "#a9ffb4",
+          "template": " {{ .FormattedMs }}s <p:white>\ue601</>",
+          "foreground": "p:mint",
           "type": "executiontime",
           "style": "diamond"
         },
@@ -196,7 +241,7 @@
           "style": "diamond"
         },
         {
-          "template": " <#ffffff>MEM:</> {{ round .PhysicalPercentUsed .Precision }}% ({{ (div ((sub .PhysicalTotalMemory .PhysicalAvailableMemory)|float64) 1073741824.0) }}/{{ (div .PhysicalTotalMemory 1073741824.0) }}GB)",
+          "template": " <p:white>MEM:</> {{ round .PhysicalPercentUsed .Precision }}% ({{ round (div ((sub .PhysicalTotalMemory .PhysicalAvailableMemory)|float64) 1073741824.0) 1 }}/{{ round (div .PhysicalTotalMemory 1073741824.0) 1 }}GB)",
           "foreground": "#94ffa2",
           "type": "sysinfo",
           "style": "diamond"
@@ -212,12 +257,13 @@
             "folder_icon": "\uf07b",
             "folder_separator_icon": " \uebcb ",
             "home_icon": "\uf015",
-            "style": "agnoster_full"
+            "max_depth": 3,
+            "style": "agnoster_short"
           },
-          "leading_diamond": "<#00c7fc> \ue285 </><#ffafd2>{</>",
-          "trailing_diamond": "<#ffafd2>}</>",
+          "leading_diamond": "<#00c7fc> \ue285 </><p:pink>{</>",
+          "trailing_diamond": "<p:pink>}</>",
           "template": " \ue5ff {{ .Path }} ",
-          "foreground": "#ffafd2",
+          "foreground": "p:pink",
           "type": "path",
           "style": "diamond"
         },
@@ -226,11 +272,11 @@
             "always_enabled": true
           },
           "template": "{{ if gt .Code 0 }} \uf00d {{ .Code }}{{ end }} \ue286 ",
-          "foreground": "#A9FFB4",
+          "foreground": "p:mint",
           "type": "status",
           "style": "plain",
           "foreground_templates": [
-            "{{ if gt .Code 0 }}#ef5350{{ end }}"
+            "{{ if gt .Code 0 }}p:red{{ end }}"
           ]
         }
       ],

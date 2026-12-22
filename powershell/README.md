@@ -1,97 +1,128 @@
-# PowerShell Scripts
+# PowerShell & Oh My Posh
 
-Katalog zawiera zaawansowane skrypty automatyzacji i konserwacji środowiska deweloperskiego dla systemu Windows w środowisku PowerShell.
+Kompletne środowisko **PowerShell 7 + Oh My Posh** wraz ze skryptami aktualizacji narzędzi deweloperskich — gotowe do odtworzenia na nowym komputerze z Windows.
 
 ---
 
-## update.ps1
+## Zawartość katalogu
+
+| Plik | Opis |
+|---|---|
+| `setup.ps1` | Jednorazowy skrypt instalacyjny — odtwarza całe środowisko na nowym PC |
+| `Microsoft.PowerShell_profile.ps1` | Profil PowerShell (`$PROFILE`): Oh My Posh z cache MSIX-aware, PSReadLine, filtrowanie historii, helpery `va` / `vc` / `pipup` / `update` |
+| `damador_shell.omp.json` | Własny motyw [Oh My Posh](https://ohmyposh.dev/) (`version: 4`, `streaming: 100`, `shell_integration`, `transient_prompt`, `tooltips`, `palette`) |
+| `powershell.config.json` | Konfiguracja eksperymentalnych funkcji PowerShell 7 (`PSFeedbackProvider`, `PSCommandNotFoundSuggestion`) i `ExecutionPolicy` |
+| `update.ps1` | Funkcja `Get-UpdateTools` — instalacja i aktualizacja narzędzi dev (`uv`, `pnpm`, `bun`, `claude`, `agy`, `go`, globalne pakiety npm, deduplikacja `PATH`) |
+| `php-composer.ps1` | Funkcja `Update-PhpAndComposer` — interaktywna instalacja i aktualizacja PHP oraz Composera (używana też przez `update.ps1`) |
+
+---
+
+## Wymagane wersje i moduły (stan referencyjny)
+
+| Komponent | Wersja | Instalacja |
+|---|---|---|
+| **PowerShell** | `7.7.1` | `winget install Microsoft.PowerShell` *(lub Microsoft Store / MSIX)* |
+| **Oh My Posh** | `33.4.3` | `winget install JanDeDobbeleer.OhMyPosh --source winget` *(lub Microsoft Store / MSIX)* |
+| **PSReadLine** | `2.4.5` | Wbudowany w PowerShell 7.7.1 |
+| **CompletionPredictor** | `0.1.1` | `Install-Module CompletionPredictor -Scope CurrentUser` |
+| **Microsoft.WinGet.CommandNotFound** | `1.0.6.0` | `Install-Module Microsoft.WinGet.CommandNotFound -Scope CurrentUser` |
+| **Nerd Fonts** | `FiraCode`, `FiraMono` | `oh-my-posh font install FiraCode` / `oh-my-posh font install FiraMono` |
+
+> [!NOTE]
+> Przy instalacji Oh My Posh jako pakietu **MSIX** (Microsoft Store) polecenie `oh-my-posh upgrade` nie jest obsługiwane — aktualizacje idą przez Microsoft Store lub `winget upgrade JanDeDobbeleer.OhMyPosh`. W motywie ustawiono `"upgrade": { "auto": false, "notice": false }`.
+>
+> Profil `$PROFILE` wykrywa aktualizacje MSIX poprzez klucz rejestru `HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages\ohmyposh.cli_*` (zamiast `LastWriteTime` aliasu w `WindowsApps`), dzięki czemu `%TEMP%\oh-my-posh-cache.ps1` automatycznie odświeża się po aktualizacji.
+
+---
+
+## Odtworzenie na nowym komputerze
+
+```powershell
+git clone https://github.com/damadorPL/skrypty.git
+cd skrypty\powershell
+.\setup.ps1
+```
+
+Dostępne przełączniki `setup.ps1`:
+- `-SkipWinget` — pomiń instalację Oh My Posh i PowerShell 7 przez `winget`
+- `-SkipFonts` — pomiń instalację czcionek `FiraCode` i `FiraMono` Nerd Font
+- `-SkipModules` — pomiń instalację modułów PowerShell (`CompletionPredictor`, `Microsoft.WinGet.CommandNotFound`)
+
+Istniejące pliki docelowe (jeśli już istnieją) są automatycznie zabezpieczane kopią `*.bak`.
+
+> [!IMPORTANT]
+> Po instalacji ustaw czcionkę **FiraCode Nerd Font** w ustawieniach terminala (Windows Terminal / VS Code `terminal.integrated.fontFamily`) i uruchom ponownie `pwsh`.
+
+---
+
+## `damador_shell.omp.json`
+
+Własny motyw Oh My Posh (`version: 4`) z:
+- **`streaming: 100`** — progresywne renderowanie promptu (daemon `oh-my-posh serve`) oraz `placeholder` dla wolniejszych segmentów (`git`, `docker`, `kubectl`)
+- **`shell_integration: true`** — znaczniki OSC dla nawigacji między poleceniami w Windows Terminal
+- **`transient_prompt`** — zwija poprzedni prompt po naciśnięciu `Enter` (kolor miętowy dla kodu `0`, czerwony dla błędu)
+- **`palette`** — wspólne kolory zdefiniowane raz (`white`, `pink`, `mint`, `red`, `cream`)
+- **`tooltips`** — `docker` (`docker`, `docker-compose`, `dc`) i `kubectl` (`kubectl`, `k`, `helm`) pojawiają się dynamicznie tylko podczas wpisywania odpowiednich poleceń
+- **Segmenty języków** (z `cache: { duration: "30m", strategy: "folder" }`): `python` (`uv` / `venv`), `node`, `pnpm`, `bun`, `npm` (`package-lock.json`), `go`, `rust`, `java`, `dotnet`, `php`, `ruby`
+- **Prawy blok**: `executiontime` (próg `500 ms`), `root`, `sysinfo` (RAM zaokrąglony do 1 miejsca po przecinku)
+- **Ścieżka**: `agnoster_short` (`max_depth: 3`) + `status`
+
+> [!TIP]
+> Nie nadpisuj handlera `Enter` w `PSReadLine` (np. `Set-PSReadLineKeyHandler -Key Enter -Function ValidateAndAcceptLine`), ponieważ wyłącza to obsługę `transient_prompt` z Oh My Posh.
+
+---
+
+## `update.ps1`
 
 > **Windows only** — wymaga programu PowerShell 5.1+ lub PowerShell 7+ oraz połączenia z internetem.
 
-Skrypt definiuje funkcję `Get-UpdateTools`, która automatyzuje proces weryfikacji, instalacji oraz aktualizacji zestawu nowoczesnych narzędzi programistycznych i menedżerów środowisk.
+Skrypt definiuje funkcję `Get-UpdateTools`, która automatyzuje weryfikację, instalację oraz aktualizację zestawu narzędzi deweloperskich:
 
-### Kluczowe funkcjonalności
+1. **Automatyczna instalacja brakujących narzędzi**: `uv`, `pnpm`, `bun`, `claude`, `agy`, `go`
+2. **Inteligentna weryfikacja i aktualizacja**:
+   - `uv` (`uv self update --dry-run` + pasek postępu)
+   - `pnpm` (`pnpm self-update` + fallback `install.ps1`)
+   - `bun` (`bun upgrade`)
+   - `claude` (`@anthropic-ai/claude-code` → `claude update`)
+   - `agy` (`agy update`)
+   - `go` (oficjalne API `go.dev/dl/?mode=json`, weryfikacja SHA256, instalator MSI)
+3. **Globalne pakiety npm** (`npm list -g --depth=0`, aktualizacja przestarzałych do `@latest` + tabela podsumowująca)
+4. **PHP i Composer** — automatycznie importuje `php-composer.ps1` i uruchamia `Update-PhpAndComposer -Embedded`
+5. **Deduplikacja zmiennej środowiskowej `Path`** (gałąź użytkownika)
 
-1. **Automatyczna instalacja brakujących narzędzi**
-   - Przed przystąpieniem do aktualizacji funkcja weryfikuje dostępność w systemie narzędzi:
-     - `uv` (szybki instalator i resolver pakietów Python)
-     - `pnpm` (szybki, oszczędny dyskowo menedżer pakietów Node.js)
-     - `bun` (kompleksowy runtime JavaScript / TypeScript)
-     - `claude` (Claude Code CLI)
-     - `agy` (Google Antigravity CLI)
-     - `go` (język programowania Go)
-   - W przypadku wykrycia braku któregokolwiek z narzędzi, skrypt automatycznie pobiera je i instaluje z oficjalnych skryptów instalacyjnych dostawców.
-
-2. **Inteligentna weryfikacja i aktualizacja narzędzi**
-   - **uv** — sprawdza instalację lokalną, pobiera status wersji przez `uv self update --dry-run` i dokonuje aktualizacji z wizualizacją paska postępu (`Write-Progress`).
-   - **pnpm** — weryfikuje wersję lokalną względem najnowszej wersji w rejestrze npm, uruchamia natywne `pnpm self-update`, a w razie potrzeby stosuje automatyczny mechanizm awaryjny (fallback) pobierający oficjalny instalator `install.ps1`.
-   - **Bun** — porównuje zainstalowaną wersję z rejestrem i wykonuje `bun upgrade` ze wskaźnikiem postępu.
-   - **Claude Code (`@anthropic-ai/claude-code`)** — sprawdza rejestr npm i aktualizuje narzędzie komendą `claude update`.
-   - **Antigravity CLI (`agy`)** — sprawdza i aktualizuje CLI za pomocą natywnego mechanizmu `agy update`.
-   - **Go (`go`)** — sprawdza najnowszą stabilną wersję z oficjalnego API (`go.dev/dl/?mode=json`), weryfikuje sumę kontrolną SHA256 i instaluje/aktualizuje pakiet za pomocą oficjalnego instalatora MSI.
-
-3. **Globalne pakiety npm**
-   - Skanuje pakiety zainstalowane globalnie (`npm list -g --depth=0`).
-   - Dla każdego pakietu odpytuje rejestr npm o najnowszą wersję oraz czas publikacji ostatniego wydania (`time.modified`).
-   - Automatycznie aktualizuje przestarzałe pakiety do wersji `@latest`.
-   - Prezentuje czytelną tabelę podsumowującą: nazwę pakietu, wersję zainstalowaną, najnowszą wersję, datę ostatniej publikacji oraz relatywny czas od aktualizacji.
-
-4. **PHP i Composer (opcjonalnie z `php-composer.ps1`)**
-   - Jeśli w tym samym katalogu znajduje się plik `php-composer.ps1`, `Get-UpdateTools` automatycznie go importuje i uruchamia `Update-PhpAndComposer -Embedded`.
-
-5. **Deduplikacja zmiennej środowiskowej PATH**
-   - Po zakończeniu sprawdzania narzędzi skrypt automatycznie bada zmienną środowiskową `Path` w gałęzi użytkownika.
-   - Wykrywa i usuwa zduplikowane wpisy, zachowując czystość i optymalną kolejność przeszukiwania ścieżek binariów.
-
----
-
-### Sposób użycia
-
-Otwórz terminal PowerShell i załaduj funkcję do bieżącej sesji (tzw. dot-sourcing), a następnie ją wywołaj:
+Użycie:
 
 ```powershell
-# Załadowanie funkcji do sesji
-. .\update.ps1
+# Jeśli zainstalowano przez setup.ps1 (funkcja w $PROFILE):
+update
 
-# Uruchomienie procedury aktualizacji narzędzi
+# Lub ręczne załadowanie:
+. .\update.ps1
 Get-UpdateTools
 ```
 
-> [!TIP]
-> Możesz dodać wywołanie `. <ścieżka>\update.ps1` do swojego profilu PowerShell (`$PROFILE`), aby funkcja `Get-UpdateTools` była zawsze dostępna w każdej nowej sesji terminala.
-
 ---
 
-## php-composer.ps1
+## `php-composer.ps1`
 
 > **Windows only** — wymaga programu PowerShell 5.1+ lub PowerShell 7+ oraz połączenia z internetem.
 
-Skrypt definiuje funkcję `Update-PhpAndComposer`, która automatyzuje instalację i aktualizację **PHP** oraz **Composera** na Windows. Może działać samodzielnie lub zostać zaimportowana przez `update.ps1`.
-
-### Kluczowe funkcjonalności
-
-1. **PHP**
-   - Wykrywa aktualnie zainstalowaną wersję PHP, architekturę (`x64`/`x86`) oraz tryb (`nts`/`ts`).
-   - Pobiera listę dostępnych gałęzi z oficjalnego API (`windows.php.net/downloads/releases/releases.json`), wyświetla je w interaktywnym menu wyboru (lub pozwala pominąć krok) i weryfikuje sumę kontrolną SHA256.
-   - Przy nowej instalacji rozpakowuje PHP do `%LOCALAPPDATA%\Programs\PHP\current`, konfiguruje `php.ini` (z włączonymi rozszerzeniami wymaganymi m.in. przez Composera: `curl`, `fileinfo`, `mbstring`, `openssl`, `zip`) i dodaje ścieżkę do zmiennej `Path` użytkownika.
-   - Przy aktualizacji zachowuje istniejący plik `php.ini` oraz obsługuje instalacje oparte o dowiązanie `current` (junction), w razie potrzeby prosząc o podniesienie uprawnień (UAC).
-
-2. **Composer**
-   - Sprawdza dostępność `php` i pobiera dostępne kanały wydań z `https://getcomposer.org/versions` (`stable`, `2.2 LTS`, `preview`), wyświetlając menu wyboru wersji (lub możliwość pominięcia).
-   - Jeśli `composer` nie jest zainstalowany, pobiera `composer.phar` (z weryfikacją SHA256, jeśli dostępna) do `%LOCALAPPDATA%\Programs\Composer`, tworzy wrapper `composer.bat` i dodaje katalog do zmiennej `Path` użytkownika.
-   - Jeśli `composer` jest zainstalowany i wybrana wersja różni się od obecnej, uruchamia `composer self-update --<kanał>`.
-
-### Sposób użycia
+Skrypt definiuje funkcję `Update-PhpAndComposer` (instalacja i aktualizacja **PHP** z `windows.php.net` z weryfikacją SHA256 oraz **Composera** z `getcomposer.org/versions`).
 
 ```powershell
-# Bezpośrednie uruchomienie skryptu (interaktywny wybór wersji)
+# Bezpośrednie uruchomienie (interaktywne menu)
 .\php-composer.ps1
 
-# Lub załadowanie funkcji do sesji (dot-sourcing)
-. .\php-composer.ps1
-Update-PhpAndComposer
-
-# Tryb nieinteraktywny lub z góry określone wersje
+# Tryb z parametrami / nieinteraktywny
 Update-PhpAndComposer -PhpBranch 8.4 -ComposerChannel stable
 Update-PhpAndComposer -NonInteractive
 ```
+
+---
+
+## Czego NIE wrzucać do repozytorium
+
+- `%TEMP%\oh-my-posh-cache.ps1` (generowany cache inicjalizacji)
+- `omp.cache` i `pwsh.*.omp.cache` z katalogu cache Oh My Posh
+- `ConsoleHost_history.txt` (historia poleceń PSReadLine)
+- stare archiwa backupów (`*.zip`, `*.bak`)
