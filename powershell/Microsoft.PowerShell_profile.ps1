@@ -234,6 +234,12 @@ function pipup {
 # Lazy Load: Update Function
 # ---------------------------------------------------------------------------
 function update {
+    [CmdletBinding()]
+    param(
+        [switch]$SkipPhp,
+        [switch]$SkipAgents,
+        [switch]$SkipNpm
+    )
     # Dynamically find update.ps1 (or legacy update_tools.ps1) relative to the profile directory
     $scriptDir = Split-Path $PROFILE
     $updateScript = Join-Path $scriptDir "update.ps1"
@@ -242,7 +248,7 @@ function update {
     }
     if (Test-Path $updateScript) {
         . $updateScript
-        Get-UpdateTools
+        Get-UpdateTools @PSBoundParameters
     } else {
         Write-Host "Update script not found in $scriptDir (expected update.ps1 or update_tools.ps1)" -ForegroundColor Red
     }

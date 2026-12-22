@@ -543,6 +543,13 @@ New-Item -ItemType Junction -Path '$escapedJunction' -Target '$escapedTarget' -F
         }
 
         $phpCatalog = Get-PhpCatalog -ThreadSafety $detectedTs -Arch $phpArch
+        if ($existingWinGetId -and $existingWinGetId -match '(\d+\.\d+)$') {
+            $wgBranch = $Matches[1]
+            $newestCatalogEntry = $phpCatalog | Select-Object -Last 1
+            if ($newestCatalogEntry -and ([version]$newestCatalogEntry.Branch -gt [version]$wgBranch)) {
+                Write-Host "ℹ️  Note: WinGet package $existingWinGetId only upgrades within branch $wgBranch (latest available: $($newestCatalogEntry.Branch))." -ForegroundColor DarkCyan
+            }
+        }
         $skipPhpPrompt = $NonInteractive -or $PSBoundParameters.ContainsKey('PhpBranch')
         $latestPhp = Select-PhpRelease -Catalog $phpCatalog -RequestedBranch $PhpBranch `
             -CurrentVersion $currentPhpVersion -SkipPrompt:$skipPhpPrompt

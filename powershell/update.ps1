@@ -1,7 +1,61 @@
 ﻿function Get-UpdateTools {
+    [CmdletBinding()]
+    param(
+        [switch]$SkipPhp,
+        [switch]$SkipAgents,
+        [switch]$SkipNpm
+    )
+
     # Set output encoding to UTF-8 to support emojis
     $oldOutputEncoding = [Console]::OutputEncoding
     [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
+    $summary = [System.Collections.Generic.List[PSObject]]::new()
+
+    function Add-SummaryEntry {
+        param(
+            [string]$Group,
+            [string]$Tool,
+            [string]$Before,
+            [string]$After,
+            [string]$Status
+        )
+        $summary.Add([PSCustomObject]@{
+            Group  = $Group
+            Tool   = $Tool
+            Before = if ($Before) { $Before } else { "-" }
+            After  = if ($After) { $After } else { "-" }
+            Status = $Status
+        })
+    }
+
+    # ---------------------------------------------------------------------------
+    # Version comparison helper (handles prerelease SemVer on PS 7+)
+    # ---------------------------------------------------------------------------
+    function Test-VersionLessThan {
+        param(
+            [string]$Current,
+            [string]$Latest
+        )
+        if (-not $Current -or -not $Latest -or $Latest -eq "Unknown") { return $false }
+        $cleanCurrent = $Current.TrimStart('v')
+        $cleanLatest = $Latest.TrimStart('v')
+
+        # Prefer SemanticVersion when available (PowerShell 6+/7+)
+        if ($PSVersionTable.PSVersion.Major -ge 6) {
+            try {
+                $curSem = [System.Management.Automation.SemanticVersion]::Parse($cleanCurrent)
+                $latSem = [System.Management.Automation.SemanticVersion]::Parse($cleanLatest)
+                return ($curSem -lt $latSem)
+            } catch {}
+        }
+
+        try {
+            return ([version]$cleanCurrent -lt [version]$cleanLatest)
+        } catch {
+            return ($cleanCurrent -ne $cleanLatest)
+        }
+    }
 
     # ---------------------------------------------------------------------------
     # Go helper functions (used by both initial install and update sections)
@@ -100,24 +154,28 @@
         @{
             Name       = "uv"
             Command    = "uv"
+            Group      = "Programming"
             InstallCmd = { Invoke-RestMethod https://astral.sh/uv/install.ps1 | Invoke-Expression }
             DocsUrl    = "https://docs.astral.sh/uv/getting-started/installation/"
         },
         @{
             Name       = "pnpm"
             Command    = "pnpm"
+            Group      = "Programming"
             InstallCmd = { Invoke-WebRequest https://get.pnpm.io/install.ps1 -UseBasicParsing | Invoke-Expression }
             DocsUrl    = "https://pnpm.io/installation"
         },
         @{
             Name       = "bun"
             Command    = "bun"
+            Group      = "Programming"
             InstallCmd = { Invoke-RestMethod bun.sh/install.ps1 | Invoke-Expression }
             DocsUrl    = "https://bun.com/docs/installation#windows"
         },
         @{
             Name       = "go"
             Command    = "go"
+            Group      = "Programming"
             InstallCmd = { Install-GoRelease -Release (Get-GoLatestRelease) }
             DocsUrl    = "https://go.dev/doc/install"
         },
@@ -125,18 +183,21 @@
         @{
             Name       = "claude"
             Command    = "claude"
+            Group      = "Agent"
             InstallCmd = { Invoke-RestMethod https://claude.ai/install.ps1 | Invoke-Expression }
             DocsUrl    = "https://docs.anthropic.com/en/docs/agents-and-tools/claude-code/overview"
         },
         @{
             Name       = "agy"
             Command    = "agy"
+            Group      = "Agent"
             InstallCmd = { Invoke-RestMethod https://antigravity.google/cli/install.ps1 | Invoke-Expression }
             DocsUrl    = "https://antigravity.google/docs/cli/reference"
         }
     )
 
     foreach ($tool in $toolsToCheck) {
+        if ($SkipAgents -and $tool.Group -eq "Agent") { continue }
         if (-not (Get-Command $tool.Command -ErrorAction SilentlyContinue)) {
             Write-Host "⚠️  '$($tool.Name)' not found. Installing..." -ForegroundColor Yellow
             Write-Host "   Docs: $($tool.DocsUrl)" -ForegroundColor Gray
@@ -165,26 +226,6 @@
         Write-Host "--------------------------------------------------"
     }
 
-    # Helper to safely fetch GitHub latest release, with rate-limit detection
-    function Get-GitHubLatestVersion {
-        param(
-            [string]$Repo,         # e.g. "astral-sh/uv"
-            [string]$StripPrefix   # e.g. "bun-v" or "v" or ""
-        )
-        $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -ErrorAction Stop
-        if ($release.message) {
-            throw "GitHub API error: $($release.message)"
-        }
-        return $release.tag_name.TrimStart($StripPrefix)
-    }
-
-    # Helper to safely download and execute a remote install script
-    function Invoke-RemoteScript {
-        param([string]$Uri)
-        $script = Invoke-RestMethod -Uri $Uri -ErrorAction Stop
-        Invoke-Expression $script
-    }
-
     # ===========================================================================
     # PROGRAMMING TOOLS
     # ===========================================================================
@@ -205,6 +246,7 @@
             $dryRunOutput = (& $uvPath self update --dry-run 2>&1) | Out-String
             if ($dryRunOutput -match "already on|latest version|up to date") {
                 Write-Host "✅ UV is already up to date." -ForegroundColor Green
+                Add-SummaryEntry "Programming" "uv" $currentUvVersion $currentUvVersion "Up to date"
             } else {
                 $latestVersion = "latest"
                 if ($dryRunOutput -match "to v?(\d+\.\d+\.\d+)") {
@@ -212,14 +254,16 @@
                 }
                 Write-Host "⚠️  Newer version available ($latestVersion). Updating UV..." -ForegroundColor Yellow
                 Write-Progress -Activity "Updating UV" -Status "Downloading and installing update..." -PercentComplete -1
-                $updateOutput = (& $uvPath self update 2>&1) | Out-String
+                $null = (& $uvPath self update 2>&1) | Out-String
                 Write-Progress -Activity "Updating UV" -Completed
 
                 $newUvVersion = (& $uvPath --version).Split(' ')[1]
                 if ($currentUvVersion -ne $newUvVersion) {
                     Write-Host "✅ UV updated successfully ($currentUvVersion -> $newUvVersion)." -ForegroundColor Green
+                    Add-SummaryEntry "Programming" "uv" $currentUvVersion $newUvVersion "Updated"
                 } else {
                     Write-Host "✅ UV is already up to date." -ForegroundColor Green
+                    Add-SummaryEntry "Programming" "uv" $currentUvVersion $newUvVersion "Up to date"
                 }
             }
         } else {
@@ -227,13 +271,15 @@
             Write-Progress -Activity "Installing UV" -Status "Running installer..." -PercentComplete -1
             Invoke-RestMethod https://astral.sh/uv/install.ps1 | Invoke-Expression
             Write-Progress -Activity "Installing UV" -Completed
+            $newUvVersion = (uv --version).Split(' ')[1]
             Write-Host "✅ UV installed successfully." -ForegroundColor Green
+            Add-SummaryEntry "Programming" "uv" "-" $newUvVersion "Installed"
         }
     } catch {
         Write-Progress -Activity "Updating UV" -Completed
         Write-Host "❌ Could not check/update UV: $($_.Exception.Message)" -ForegroundColor Red
+        Add-SummaryEntry "Programming" "uv" $currentUvVersion "-" "Error"
     }
-
 
     # ---------------------------------------------------------------------------
     # pnpm
@@ -246,7 +292,7 @@
 
         $latestPnpmVersion = (npm view pnpm version).Trim()
 
-        if ([version]$currentPnpmVersion -lt [version]$latestPnpmVersion) {
+        if (Test-VersionLessThan -Current $currentPnpmVersion -Latest $latestPnpmVersion) {
             Write-Host "Latest Version:    $latestPnpmVersion" -ForegroundColor Gray
             Write-Host "⚠️  Newer version available ($latestPnpmVersion). Updating pnpm..." -ForegroundColor Yellow
             Write-Progress -Activity "Updating pnpm" -Status "Running pnpm self-update..." -PercentComplete -1
@@ -256,24 +302,28 @@
             $newPnpmVersion = (pnpm -v).Trim()
             if ($currentPnpmVersion -ne $newPnpmVersion) {
                 Write-Host "✅ pnpm updated successfully ($currentPnpmVersion -> $newPnpmVersion)." -ForegroundColor Green
+                Add-SummaryEntry "Programming" "pnpm" $currentPnpmVersion $newPnpmVersion "Updated"
             } else {
                 Write-Host "⚠️  self-update did not change version. Running official installer script..." -ForegroundColor Yellow
                 Invoke-WebRequest https://get.pnpm.io/install.ps1 -UseBasicParsing | Invoke-Expression
                 $newPnpmVersion = (pnpm -v).Trim()
                 if ($currentPnpmVersion -ne $newPnpmVersion) {
                     Write-Host "✅ pnpm updated successfully ($currentPnpmVersion -> $newPnpmVersion)." -ForegroundColor Green
+                    Add-SummaryEntry "Programming" "pnpm" $currentPnpmVersion $newPnpmVersion "Updated"
                 } else {
                     Write-Host "❌ pnpm update failed (remained $currentPnpmVersion)." -ForegroundColor Red
                     if ($updateOutput) { Write-Host $updateOutput -ForegroundColor Gray }
+                    Add-SummaryEntry "Programming" "pnpm" $currentPnpmVersion $newPnpmVersion "Failed"
                 }
             }
         } else {
             Write-Host "✅ pnpm is already up to date." -ForegroundColor Green
+            Add-SummaryEntry "Programming" "pnpm" $currentPnpmVersion $currentPnpmVersion "Up to date"
         }
-
     } catch {
         Write-Progress -Activity "Updating pnpm" -Completed
         Write-Host "❌ Could not check/update pnpm: $($_.Exception.Message)" -ForegroundColor Red
+        Add-SummaryEntry "Programming" "pnpm" $currentPnpmVersion "-" "Error"
     }
 
     # ---------------------------------------------------------------------------
@@ -287,20 +337,23 @@
 
         $latestBunVersion = (npm view bun version).Trim()
 
-        if ([version]$currentBunVersion -lt [version]$latestBunVersion) {
+        if (Test-VersionLessThan -Current $currentBunVersion -Latest $latestBunVersion) {
             Write-Host "⚠️  Newer version available ($latestBunVersion). Updating Bun..." -ForegroundColor Yellow
             Write-Progress -Activity "Updating Bun" -Status "Running bun upgrade..." -PercentComplete -1
-            $updateOutput = (bun upgrade 2>&1) | Out-String
+            $null = (bun upgrade 2>&1) | Out-String
             Write-Progress -Activity "Updating Bun" -Completed
 
             $newBunVersion = (bun -v).Trim()
             Write-Host "✅ Bun updated successfully ($currentBunVersion -> $newBunVersion)." -ForegroundColor Green
+            Add-SummaryEntry "Programming" "bun" $currentBunVersion $newBunVersion "Updated"
         } else {
             Write-Host "✅ Bun is already up to date." -ForegroundColor Green
+            Add-SummaryEntry "Programming" "bun" $currentBunVersion $currentBunVersion "Up to date"
         }
     } catch {
         Write-Progress -Activity "Updating Bun" -Completed
         Write-Host "❌ Could not check/update Bun: $($_.Exception.Message)" -ForegroundColor Red
+        Add-SummaryEntry "Programming" "bun" $currentBunVersion "-" "Error"
     }
 
     # ---------------------------------------------------------------------------
@@ -331,57 +384,127 @@
             $rawNewGo = (go version 2>$null | Out-String).Trim()
             $newGoVersion = if ($rawNewGo -match 'go(\d+\.\d+(?:\.\d+)?)') { $Matches[1] } else { $latestGoVersion }
             Write-Host "✅ Go updated successfully ($currentGoVersion -> $newGoVersion)." -ForegroundColor Green
+            Add-SummaryEntry "Programming" "go" $currentGoVersion $newGoVersion "Updated"
         } else {
             Write-Host "✅ Go is already up to date." -ForegroundColor Green
+            Add-SummaryEntry "Programming" "go" $currentGoVersion $currentGoVersion "Up to date"
         }
     } catch {
         Write-Progress -Activity "Updating Go" -Completed
         Write-Host "❌ Could not check/update Go: $($_.Exception.Message)" -ForegroundColor Red
+        Add-SummaryEntry "Programming" "go" $currentGoVersion "-" "Error"
     }
 
     # ---------------------------------------------------------------------------
     # PHP & Composer (imported from php-composer.ps1 if present)
     # ---------------------------------------------------------------------------
-    $phpComposerScript = Join-Path $PSScriptRoot "php-composer.ps1"
-    if (Test-Path $phpComposerScript) {
-        . $phpComposerScript
-        if (Get-Command "Update-PhpAndComposer" -ErrorAction SilentlyContinue) {
-            Update-PhpAndComposer -Embedded
+    if (-not $SkipPhp) {
+        $phpComposerScript = Join-Path $PSScriptRoot "php-composer.ps1"
+        if (Test-Path $phpComposerScript) {
+            $phpBefore = if (Get-Command php -ErrorAction SilentlyContinue) {
+                $r = (php -v 2>$null | Out-String)
+                if ($r -match 'PHP\s+(\d+\.\d+\.\d+)') { $Matches[1] } else { $null }
+            } else { $null }
+            $compBefore = if (Get-Command composer -ErrorAction SilentlyContinue) {
+                $r = (composer --version --no-ansi 2>$null | Out-String)
+                if ($r -match 'Composer\s+version\s+(\d+\.\d+\.\d+)') { $Matches[1] } else { $null }
+            } else { $null }
+
+            . $phpComposerScript
+            if (Get-Command "Update-PhpAndComposer" -ErrorAction SilentlyContinue) {
+                Update-PhpAndComposer -Embedded
+            }
+
+            $phpAfter = if (Get-Command php -ErrorAction SilentlyContinue) {
+                $r = (php -v 2>$null | Out-String)
+                if ($r -match 'PHP\s+(\d+\.\d+\.\d+)') { $Matches[1] } else { $null }
+            } else { $null }
+            $compAfter = if (Get-Command composer -ErrorAction SilentlyContinue) {
+                $r = (composer --version --no-ansi 2>$null | Out-String)
+                if ($r -match 'Composer\s+version\s+(\d+\.\d+\.\d+)') { $Matches[1] } else { $null }
+            } else { $null }
+
+            Add-SummaryEntry "Programming" "php" $phpBefore $phpAfter $(if ($phpBefore -ne $phpAfter) { "Updated" } elseif ($phpAfter) { "Checked" } else { "Not found" })
+            Add-SummaryEntry "Programming" "composer" $compBefore $compAfter $(if ($compBefore -ne $compAfter) { "Updated" } elseif ($compAfter) { "Checked" } else { "Not found" })
         }
+    } else {
+        Add-SummaryEntry "Programming" "php / composer" "-" "-" "Skipped"
     }
 
     # ---------------------------------------------------------------------------
-    # NPM Global Packages
+    # NPM Global Packages (parallel metadata fetch on PowerShell 7+)
     # ---------------------------------------------------------------------------
-    Write-SectionHeader "NPM Global Packages"
-    try {
-        Write-Host "🔍 Fetching global package list..." -ForegroundColor Gray
-        $npmListJson = npm list -g --depth=0 --json 2>$null
-        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrEmpty($npmListJson)) {
-            Write-Host "⚠️  No global npm packages found or npm list failed." -ForegroundColor Yellow
-        } else {
-            $packagesObj = $npmListJson | ConvertFrom-Json
-            $dependencies = $packagesObj.dependencies
+    if (-not $SkipNpm) {
+        Write-SectionHeader "NPM Global Packages"
+        try {
+            Write-Host "🔍 Fetching global package list..." -ForegroundColor Gray
+            $npmListJson = npm list -g --depth=0 --json 2>$null
+            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrEmpty($npmListJson)) {
+                Write-Host "⚠️  No global npm packages found or npm list failed." -ForegroundColor Yellow
+                Add-SummaryEntry "Programming" "npm globals" "-" "-" "None / Error"
+            } else {
+                $packagesObj = $npmListJson | ConvertFrom-Json
+                $dependencies = $packagesObj.dependencies
 
-            if ($dependencies) {
-                $results = [System.Collections.Generic.List[PSObject]]::new()
-                $anyUpdated = $false
+                if ($dependencies) {
+                    $pkgEntries = foreach ($prop in $dependencies.PSObject.Properties) {
+                        if ($prop.Value.version) {
+                            [PSCustomObject]@{ Name = $prop.Name; Current = $prop.Value.version }
+                        }
+                    }
 
-                foreach ($pkgName in $dependencies.PSObject.Properties.Name) {
-                    $currentVersion = $dependencies.$pkgName.version
-                    if (-not $currentVersion) { continue }
+                    # Fetch registry metadata in parallel on PS 7+, sequentially on PS 5.1
+                    $pkgMeta = if ($PSVersionTable.PSVersion.Major -ge 7 -and @($pkgEntries).Count -gt 1) {
+                        $pkgEntries | ForEach-Object -Parallel {
+                            $pkg = $_
+                            $viewData = npm view $pkg.Name version time.modified --json 2>$null
+                            $latest = "Unknown"
+                            $modifiedStr = $null
+                            if ($viewData) {
+                                try {
+                                    $info = $viewData | ConvertFrom-Json
+                                    $latest = $info.version
+                                    $modifiedStr = $info.'time.modified'
+                                } catch {}
+                            }
+                            [PSCustomObject]@{
+                                Name        = $pkg.Name
+                                Current     = $pkg.Current
+                                Latest      = $latest
+                                ModifiedStr = $modifiedStr
+                            }
+                        } -ThrottleLimit 8
+                    } else {
+                        foreach ($pkg in $pkgEntries) {
+                            $viewData = npm view $pkg.Name version time.modified --json 2>$null
+                            $latest = "Unknown"
+                            $modifiedStr = $null
+                            if ($viewData) {
+                                try {
+                                    $info = $viewData | ConvertFrom-Json
+                                    $latest = $info.version
+                                    $modifiedStr = $info.'time.modified'
+                                } catch {}
+                            }
+                            [PSCustomObject]@{
+                                Name        = $pkg.Name
+                                Current     = $pkg.Current
+                                Latest      = $latest
+                                ModifiedStr = $modifiedStr
+                            }
+                        }
+                    }
 
-                    # Fetch latest version & last modified date
-                    $viewData = npm view $pkgName version time.modified --json 2>$null
-                    if ($viewData) {
-                        $info = $viewData | ConvertFrom-Json
-                        $latestVersion = $info.version
-                        $modifiedStr = $info.'time.modified'
+                    $results = [System.Collections.Generic.List[PSObject]]::new()
+                    $updatedCount = 0
 
-                        if ($modifiedStr) {
-                            $lastModified = [DateTime]$modifiedStr
+                    foreach ($meta in ($pkgMeta | Sort-Object Name)) {
+                        $currentVersion = $meta.Current
+                        $latestVersion = $meta.Latest
+
+                        if ($meta.ModifiedStr) {
+                            $lastModified = [DateTime]$meta.ModifiedStr
                             $ageSpan = (Get-Date) - $lastModified
-
                             if ($ageSpan.TotalDays -lt 1) {
                                 $age = "{0:N0} hours ago" -f $ageSpan.TotalHours
                             } elseif ($ageSpan.TotalDays -lt 30) {
@@ -393,132 +516,163 @@
                             $lastModified = "Unknown"
                             $age = "Unknown"
                         }
+
+                        if (Test-VersionLessThan -Current $currentVersion -Latest $latestVersion) {
+                            Write-Host "⚠️  Updating $($meta.Name) from $currentVersion to $latestVersion..." -ForegroundColor Yellow
+                            Write-Progress -Activity "Updating Global NPM Packages" -Status "Installing $($meta.Name)@latest..." -PercentComplete -1
+                            npm install -g "$($meta.Name)@latest" 2>$null | Out-Null
+                            Write-Progress -Activity "Updating Global NPM Packages" -Completed
+                            $currentVersion = $latestVersion
+                            $updatedCount++
+                        }
+
+                        $results.Add([PSCustomObject]@{
+                            "Package Name"      = $meta.Name
+                            "Installed Version" = $currentVersion
+                            "Latest Version"    = $latestVersion
+                            "Last Published"    = if ($lastModified -is [DateTime]) { $lastModified.ToString("yyyy-MM-dd HH:mm") } else { $lastModified }
+                            "Age of Update"     = $age
+                        })
+                    }
+
+                    if ($updatedCount -gt 0) {
+                        Write-Host "✅ Global packages updated successfully ($updatedCount updated)." -ForegroundColor Green
+                        Add-SummaryEntry "Programming" "npm globals" "$($results.Count) pkgs" "$updatedCount updated" "Updated"
                     } else {
-                        $latestVersion = "Unknown"
-                        $lastModified = "Unknown"
-                        $age = "Unknown"
+                        Write-Host "✅ All npm global packages are already up to date." -ForegroundColor Green
+                        Add-SummaryEntry "Programming" "npm globals" "$($results.Count) pkgs" "$($results.Count) pkgs" "Up to date"
                     }
 
-                    $isOutdated = $false
-                    try {
-                        if ($latestVersion -ne "Unknown" -and [version]$currentVersion -lt [version]$latestVersion) {
-                            $isOutdated = $true
-                        }
-                    } catch {
-                        if ($latestVersion -ne "Unknown" -and $currentVersion -ne $latestVersion) {
-                            $isOutdated = $true
-                        }
-                    }
-
-                    if ($isOutdated) {
-                        Write-Host "⚠️  Updating $pkgName from $currentVersion to $latestVersion..." -ForegroundColor Yellow
-                        Write-Progress -Activity "Updating Global NPM Packages" -Status "Installing $pkgName@latest..." -PercentComplete -1
-                        npm install -g "$pkgName@latest" 2>$null | Out-Null
-                        Write-Progress -Activity "Updating Global NPM Packages" -Completed
-                        $currentVersion = $latestVersion
-                        $anyUpdated = $true
-                    }
-
-                    $results.Add([PSCustomObject]@{
-                        "Package Name"      = $pkgName
-                        "Installed Version" = $currentVersion
-                        "Latest Version"    = $latestVersion
-                        "Last Published"    = if ($lastModified -is [DateTime]) { $lastModified.ToString("yyyy-MM-dd HH:mm") } else { $lastModified }
-                        "Age of Update"     = $age
-                    })
-                }
-
-                if ($anyUpdated) {
-                    Write-Host "✅ Global packages updated successfully." -ForegroundColor Green
+                    $results | Format-Table -AutoSize
                 } else {
-                    Write-Host "✅ All npm global packages are already up to date." -ForegroundColor Green
+                    Write-Host "⚠️  No global npm packages found." -ForegroundColor Yellow
+                    Add-SummaryEntry "Programming" "npm globals" "0 pkgs" "0 pkgs" "None"
                 }
-
-                $results | Format-Table -AutoSize
-            } else {
-                Write-Host "⚠️  No global npm packages found." -ForegroundColor Yellow
             }
+        } catch {
+            Write-Progress -Activity "Updating Global NPM Packages" -Completed
+            Write-Host "❌ Could not check/update npm global packages: $($_.Exception.Message)" -ForegroundColor Red
+            Add-SummaryEntry "Programming" "npm globals" "-" "-" "Error"
         }
-    } catch {
-        Write-Progress -Activity "Updating Global NPM Packages" -Completed
-        Write-Host "❌ Could not check/update npm global packages: $($_.Exception.Message)" -ForegroundColor Red
+    } else {
+        Add-SummaryEntry "Programming" "npm globals" "-" "-" "Skipped"
     }
 
     # ===========================================================================
     # AGENT HARNESSES
     # ===========================================================================
-    Write-GroupHeader "AGENT HARNESSES"
+    if (-not $SkipAgents) {
+        Write-GroupHeader "AGENT HARNESSES"
 
-    # ---------------------------------------------------------------------------
-    # Claude Code
-    # ---------------------------------------------------------------------------
-    Write-SectionHeader "Claude Code"
-    try {
-        $rawClaudeVersion = (claude --version 2>$null | Out-String).Trim()
-        $currentClaudeVersion = if ($rawClaudeVersion -match '(\d+\.\d+\.\d+)') { $Matches[1] } else { $null }
-        if ($currentClaudeVersion) {
-            Write-Host "Installed Version: $currentClaudeVersion" -ForegroundColor Gray
-        }
-        Write-Host "🔍 Checking for Claude Code updates..." -ForegroundColor Gray
+        # -----------------------------------------------------------------------
+        # Claude Code
+        # -----------------------------------------------------------------------
+        Write-SectionHeader "Claude Code"
+        try {
+            $rawClaudeVersion = (claude --version 2>$null | Out-String).Trim()
+            $currentClaudeVersion = if ($rawClaudeVersion -match '(\d+\.\d+\.\d+(?:-[\w.]+)?)') { $Matches[1] } else { $null }
+            if ($currentClaudeVersion) {
+                Write-Host "Installed Version: $currentClaudeVersion" -ForegroundColor Gray
+            }
+            Write-Host "🔍 Checking for Claude Code updates..." -ForegroundColor Gray
 
-        $latestClaudeVersion = (npm view @anthropic-ai/claude-code version).Trim()
+            $latestClaudeVersion = (npm view @anthropic-ai/claude-code version).Trim()
 
-        if ($currentClaudeVersion -and [version]$currentClaudeVersion -lt [version]$latestClaudeVersion) {
-            Write-Host "⚠️  Newer version available ($latestClaudeVersion). Updating Claude Code..." -ForegroundColor Yellow
-            Write-Progress -Activity "Updating Claude Code" -Status "Running claude update..." -PercentComplete -1
-            $updateOutput = (claude update 2>&1) | Out-String
+            if ($currentClaudeVersion -and (Test-VersionLessThan -Current $currentClaudeVersion -Latest $latestClaudeVersion)) {
+                Write-Host "⚠️  Newer version available ($latestClaudeVersion). Updating Claude Code..." -ForegroundColor Yellow
+                Write-Progress -Activity "Updating Claude Code" -Status "Running claude update..." -PercentComplete -1
+                $null = (claude update 2>&1) | Out-String
+                Write-Progress -Activity "Updating Claude Code" -Completed
+
+                $rawNewClaude = (claude --version 2>$null | Out-String).Trim()
+                $newClaudeVersion = if ($rawNewClaude -match '(\d+\.\d+\.\d+(?:-[\w.]+)?)') { $Matches[1] } else { $latestClaudeVersion }
+                Write-Host "✅ Claude Code updated successfully ($currentClaudeVersion -> $newClaudeVersion)." -ForegroundColor Green
+                Add-SummaryEntry "Agent" "claude" $currentClaudeVersion $newClaudeVersion "Updated"
+            } else {
+                Write-Host "✅ Claude Code is already up to date." -ForegroundColor Green
+                Add-SummaryEntry "Agent" "claude" $currentClaudeVersion $currentClaudeVersion "Up to date"
+            }
+        } catch {
             Write-Progress -Activity "Updating Claude Code" -Completed
-
-            $rawNewClaude = (claude --version 2>$null | Out-String).Trim()
-            $newClaudeVersion = if ($rawNewClaude -match '(\d+\.\d+\.\d+)') { $Matches[1] } else { $latestClaudeVersion }
-            Write-Host "✅ Claude Code updated successfully ($currentClaudeVersion -> $newClaudeVersion)." -ForegroundColor Green
-        } else {
-            Write-Host "✅ Claude Code is already up to date." -ForegroundColor Green
+            Write-Host "❌ Could not check/update Claude Code: $($_.Exception.Message)" -ForegroundColor Red
+            Add-SummaryEntry "Agent" "claude" $currentClaudeVersion "-" "Error"
         }
-    } catch {
-        Write-Progress -Activity "Updating Claude Code" -Completed
-        Write-Host "❌ Could not check/update Claude Code: $($_.Exception.Message)" -ForegroundColor Red
+
+        # -----------------------------------------------------------------------
+        # Antigravity CLI (agy)
+        # -----------------------------------------------------------------------
+        Write-SectionHeader "Antigravity CLI (agy)"
+        try {
+            $rawAgyVersion = (agy --version 2>$null | Out-String).Trim()
+            $currentAgyVersion = if ($rawAgyVersion -match '(\d+\.\d+\.\d+(?:-[\w.]+)?)') { $Matches[1] } else { $null }
+            if ($currentAgyVersion) {
+                Write-Host "Installed Version: $currentAgyVersion" -ForegroundColor Gray
+            }
+            Write-Host "🔍 Checking for Antigravity CLI updates..." -ForegroundColor Gray
+
+            Write-Progress -Activity "Checking Antigravity CLI" -Status "Checking for updates..." -PercentComplete -1
+            $updateOutput = (agy update 2>&1) | Out-String
+            Write-Progress -Activity "Checking Antigravity CLI" -Completed
+
+            if ($updateOutput -match "already|latest version|up to date") {
+                Write-Host "✅ Antigravity CLI (agy) is already up to date." -ForegroundColor Green
+                Add-SummaryEntry "Agent" "agy" $currentAgyVersion $currentAgyVersion "Up to date"
+            } else {
+                Write-Host "⚠️  Newer version available. Updating Antigravity CLI (agy)..." -ForegroundColor Yellow
+                $rawNewAgy = (agy --version 2>$null | Out-String).Trim()
+                $newAgyVersion = if ($rawNewAgy -match '(\d+\.\d+\.\d+(?:-[\w.]+)?)') { $Matches[1] } else { "latest" }
+                Write-Host "✅ Antigravity CLI (agy) updated successfully ($currentAgyVersion -> $newAgyVersion)." -ForegroundColor Green
+                Add-SummaryEntry "Agent" "agy" $currentAgyVersion $newAgyVersion "Updated"
+            }
+        } catch {
+            Write-Progress -Activity "Checking Antigravity CLI" -Completed
+            Write-Host "❌ Could not check/update Antigravity CLI (agy): $($_.Exception.Message)" -ForegroundColor Red
+            Add-SummaryEntry "Agent" "agy" $currentAgyVersion "-" "Error"
+        }
+    } else {
+        Add-SummaryEntry "Agent" "claude / agy" "-" "-" "Skipped"
     }
 
-    # ---------------------------------------------------------------------------
-    # Antigravity CLI (agy)
-    # ---------------------------------------------------------------------------
-    Write-SectionHeader "Antigravity CLI (agy)"
-    try {
-        $rawAgyVersion = (agy --version 2>$null | Out-String).Trim()
-        $currentAgyVersion = if ($rawAgyVersion -match '(\d+\.\d+\.\d+)') { $Matches[1] } else { $null }
-        if ($currentAgyVersion) {
-            Write-Host "Installed Version: $currentAgyVersion" -ForegroundColor Gray
+    # ===========================================================================
+    # SHELL & PROMPT (read-only update notice via WinGet / Store)
+    # ===========================================================================
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+        Write-GroupHeader "SHELL & PROMPT (CHECK ONLY)"
+        $shellChecks = @(
+            @{ Name = "oh-my-posh"; Id = "JanDeDobbeleer.OhMyPosh" },
+            @{ Name = "pwsh";       Id = "Microsoft.PowerShell" }
+        )
+        foreach ($sc in $shellChecks) {
+            try {
+                $wgOut = (winget upgrade --id $sc.Id --accept-source-agreements 2>$null | Out-String)
+                if ($wgOut -match "No available upgrade|No applicable upgrade|No installed package found") {
+                    Write-Host "✅ $($sc.Name): up to date (or Store-managed)." -ForegroundColor Green
+                    Add-SummaryEntry "Shell" $sc.Name "-" "-" "Up to date"
+                } elseif ($wgOut -match [regex]::Escape($sc.Id)) {
+                    Write-Host "⚠️  $($sc.Name): update available via Microsoft Store or 'winget upgrade $($sc.Id)'" -ForegroundColor Yellow
+                    Add-SummaryEntry "Shell" $sc.Name "-" "-" "Update available"
+                } else {
+                    Add-SummaryEntry "Shell" $sc.Name "-" "-" "Check Store"
+                }
+            } catch {
+                Add-SummaryEntry "Shell" $sc.Name "-" "-" "Check failed"
+            }
         }
-        Write-Host "🔍 Checking for Antigravity CLI updates..." -ForegroundColor Gray
-
-        Write-Progress -Activity "Checking Antigravity CLI" -Status "Checking for updates..." -PercentComplete -1
-        $updateOutput = (agy update 2>&1) | Out-String
-        Write-Progress -Activity "Checking Antigravity CLI" -Completed
-
-        if ($updateOutput -match "already|latest version|up to date") {
-            Write-Host "✅ Antigravity CLI (agy) is already up to date." -ForegroundColor Green
-        } else {
-            Write-Host "⚠️  Newer version available. Updating Antigravity CLI (agy)..." -ForegroundColor Yellow
-            $rawNewAgy = (agy --version 2>$null | Out-String).Trim()
-            $newAgyVersion = if ($rawNewAgy -match '(\d+\.\d+\.\d+)') { $Matches[1] } else { "latest" }
-            Write-Host "✅ Antigravity CLI (agy) updated successfully ($currentAgyVersion -> $newAgyVersion)." -ForegroundColor Green
-        }
-    } catch {
-        Write-Progress -Activity "Checking Antigravity CLI" -Completed
-        Write-Host "❌ Could not check/update Antigravity CLI (agy): $($_.Exception.Message)" -ForegroundColor Red
     }
 
-    # Deduplicate User PATH if any duplicates exist
+    # Deduplicate User PATH (normalized trailing slashes, case-insensitive)
     try {
         $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
         if ($userPath) {
             $pathItems = $userPath.Split(';', [System.StringSplitOptions]::RemoveEmptyEntries)
-            $uniqueList = @()
+            $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            $uniqueList = [System.Collections.Generic.List[string]]::new()
             foreach ($item in $pathItems) {
                 $trimmed = $item.Trim()
-                if ($trimmed -and ($uniqueList -notcontains $trimmed)) {
-                    $uniqueList += $trimmed
+                if (-not $trimmed) { continue }
+                $normalized = $trimmed.TrimEnd('\')
+                if ($seen.Add($normalized)) {
+                    $uniqueList.Add($normalized)
                 }
             }
             if ($uniqueList.Count -lt $pathItems.Count) {
@@ -527,7 +681,15 @@
         }
     } catch {}
 
-    Write-Host "`n✅ All checks complete." -ForegroundColor Green
+    # Final summary table
+    if ($summary.Count -gt 0) {
+        Write-Host "`n==================================================" -ForegroundColor Cyan
+        Write-Host "  SUMMARY" -ForegroundColor Cyan
+        Write-Host "==================================================" -ForegroundColor Cyan
+        $summary | Format-Table -AutoSize
+    }
+
+    Write-Host "✅ All checks complete." -ForegroundColor Green
 
     # Restore original console output encoding
     if ($oldOutputEncoding) {

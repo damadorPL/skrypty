@@ -90,13 +90,18 @@ Skrypt definiuje funkcję `Get-UpdateTools`, która automatyzuje weryfikację, i
 2. **Agent Harnesses**:
    - `claude` (`@anthropic-ai/claude-code` → `claude update`)
    - `agy` (`agy update`)
-3. **Deduplikacja zmiennej środowiskowej `Path`** (gałąź użytkownika)
+3. **Shell & Prompt (tylko sprawdzanie)** — informuje o aktualizacjach `oh-my-posh` i `pwsh` przez `winget` (MSIX / Store)
+4. **Równoległe pobieranie metadanych npm** (`ForEach-Object -Parallel` w PowerShell 7+), bezpieczne porównywanie wersji SemVer, znormalizowana deduplikacja `Path` oraz **tabela podsumowująca** na końcu
 
 Użycie:
 
 ```powershell
 # Jeśli zainstalowano przez setup.ps1 (funkcja w $PROFILE):
 update
+
+# Szybkie częściowe uruchomienie (przełączniki):
+update -SkipPhp
+update -SkipAgents -SkipNpm
 
 # Lub ręczne załadowanie:
 . .\update.ps1
