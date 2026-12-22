@@ -26,6 +26,8 @@ Kompletne środowisko **PowerShell 7 + Oh My Posh** wraz ze skryptami aktualizac
 | **PSReadLine** | `2.4.5` | Wbudowany w PowerShell 7.7.1 |
 | **CompletionPredictor** | `0.1.1` | `Install-Module CompletionPredictor -Scope CurrentUser` |
 | **Microsoft.WinGet.CommandNotFound** | `1.0.6.0` | `Install-Module Microsoft.WinGet.CommandNotFound -Scope CurrentUser` |
+| **PHP** | `8.5.14` (NTS x64) | `C:\Program Files\PHP\current` → junction do pakietu WinGet `PHP.PHP.NTS.8.5` |
+| **Composer** | `2.11.4` | `C:\ProgramData\ComposerSetup\bin` (`ComposerSetup`), `vendor\bin` w `%APPDATA%\Composer\vendor\bin` |
 | **Nerd Fonts** | `FiraCode`, `FiraMono` | `oh-my-posh font install FiraCode` / `oh-my-posh font install FiraMono` |
 
 > [!NOTE]

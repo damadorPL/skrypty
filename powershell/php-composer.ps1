@@ -48,6 +48,26 @@
         Update-SessionPath
     }
 
+    function Get-PhpLinkTarget {
+        param([Parameter(Mandatory)][string]$Path)
+        $item = Get-Item -Path $Path -Force -ErrorAction SilentlyContinue
+        if (-not $item) { return $null }
+        if (-not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $null }
+        if ($item.Target) {
+            return ($item.Target | Select-Object -First 1)
+        }
+        return $null
+    }
+
+    function Get-WinGetPhpPackageId {
+        param([string]$TargetPath)
+        if (-not $TargetPath) { return $null }
+        if ($TargetPath -match '\\WinGet\\Packages\\(PHP\.PHP\.(?:NTS|TS)\.\d+\.\d+)_') {
+            return $Matches[1]
+        }
+        return $null
+    }
+
     function Test-DirectoryWritable {
         param([Parameter(Mandatory)][string]$Path)
         $probeDir = $Path
@@ -211,7 +231,39 @@
             [string]$CustomInstallDir
         )
 
-        $tempZip = Join-Path $env:TEMP $Release.Filename
+            $existingItem = Get-Item -Path $ExistingPhpDir -Force -ErrorAction SilentlyContinue
+            $parentDir = Split-Path $ExistingPhpDir -Parent
+            $linkTarget = Get-PhpLinkTarget -Path $ExistingPhpDir
+            $wingetPkgId = Get-WinGetPhpPackageId -TargetPath $linkTarget
+            if (-not $wingetPkgId) {
+                $wingetPkgId = Get-WinGetPhpPackageId -TargetPath $ExistingPhpDir
+            }
+
+            $escapedBranch = [regex]::Escape($Release.Branch)
+            if (-not $CustomInstallDir -and $wingetPkgId -and $wingetPkgId -match "\.$escapedBranch$" -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+                Write-Host "Detected WinGet-managed PHP ($wingetPkgId). Updating via winget..." -ForegroundColor Gray
+                $previousIni = if (Test-Path (Join-Path $ExistingPhpDir "php.ini")) {
+                    Join-Path $env:TEMP ("php-ini-backup-" + [guid]::NewGuid().ToString("N") + ".ini")
+                } else {
+                    $null
+                }
+                if ($previousIni) {
+                    Copy-Item -Path (Join-Path $ExistingPhpDir "php.ini") -Destination $previousIni -Force
+                }
+                winget upgrade --id $wingetPkgId --source winget --accept-package-agreements --accept-source-agreements
+                if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne -1978335189) {
+                    throw "winget upgrade for $wingetPkgId failed with exit code $LASTEXITCODE."
+                }
+                if ($previousIni -and (Test-Path $previousIni)) {
+                    $targetIniDir = if ($linkTarget -and (Test-Path $linkTarget)) { $linkTarget } else { $ExistingPhpDir }
+                    Initialize-PhpIni -TargetDir $targetIniDir -PreviousIniPath $previousIni
+                    Remove-Item -Path $previousIni -Force -ErrorAction SilentlyContinue
+                }
+                Update-SessionPath
+                return
+            }
+
+            $tempZip = Join-Path $env:TEMP $Release.Filename
         $tempExtract = Join-Path $env:TEMP ("php-extract-" + [guid]::NewGuid().ToString("N"))
         $oldProgressPref = $ProgressPreference
 
@@ -460,6 +512,8 @@ New-Item -ItemType Junction -Path '$escapedJunction' -Target '$escapedTarget' -F
     try {
         $phpCmd = Get-Command "php" -ErrorAction SilentlyContinue
         $existingPhpDir = if ($phpCmd) { Split-Path $phpCmd.Source -Parent } else { $null }
+        $existingPhpTarget = if ($existingPhpDir) { Get-PhpLinkTarget -Path $existingPhpDir } else { $null }
+        $existingWinGetId = Get-WinGetPhpPackageId -TargetPath $(if ($existingPhpTarget) { $existingPhpTarget } else { $existingPhpDir })
         $rawPhpVersion = if ($phpCmd) { (& $phpCmd.Source -v 2>$null | Out-String).Trim() } else { "" }
         $currentPhpVersion = if ($rawPhpVersion -match 'PHP\s+(\d+\.\d+\.\d+)') { $Matches[1] } else { $null }
 
@@ -474,6 +528,14 @@ New-Item -ItemType Junction -Path '$escapedJunction' -Target '$escapedTarget' -F
 
         if ($currentPhpVersion) {
             Write-Host "Installed Version: $currentPhpVersion ($detectedTs, $phpArch)" -ForegroundColor Gray
+            if ($existingPhpTarget) {
+                Write-Host "Install Path:      $existingPhpDir -> $existingPhpTarget" -ForegroundColor Gray
+            } elseif ($existingPhpDir) {
+                Write-Host "Install Path:      $existingPhpDir" -ForegroundColor Gray
+            }
+            if ($existingWinGetId) {
+                Write-Host "Source:            WinGet ($existingWinGetId)" -ForegroundColor Gray
+            }
             Write-Host "🔍 Checking for PHP updates..." -ForegroundColor Gray
         } else {
             Write-Host "⚠️  'php' not found. Installing PHP..." -ForegroundColor Yellow
@@ -531,7 +593,10 @@ New-Item -ItemType Junction -Path '$escapedJunction' -Target '$escapedTarget' -F
         $currentComposerVersion = if ($rawComposerVersion -match 'Composer\s+version\s+(\d+\.\d+\.\d+)') { $Matches[1] } else { $null }
 
         if ($currentComposerVersion) {
+            $composerDir = Split-Path $composerCmd.Source -Parent
+            $composerSource = if ($composerDir -match 'ComposerSetup') { "ComposerSetup" } else { "standalone" }
             Write-Host "Installed Version: $currentComposerVersion" -ForegroundColor Gray
+            Write-Host "Install Path:      $($composerCmd.Source) ($composerSource)" -ForegroundColor Gray
             Write-Host "🔍 Checking for Composer updates..." -ForegroundColor Gray
         } else {
             Write-Host "⚠️  'composer' not found. Installing Composer..." -ForegroundColor Yellow
