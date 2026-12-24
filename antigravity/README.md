@@ -18,11 +18,11 @@ Własny, responsywny i wysoce konfigurowalny pasek stanu (statusline) dla **Anti
 ![Stacked Statusline](img/statusline-stacked.png)
 
 Odpowiada dokładnie 5-poziomowemu układowi znanemu z Claude Code:
-- **Wiersz 1:** `[Model] | Użytkownik | ⏱ Czas trwania sesji`
-- **Wiersz 2:** `Context [bar] % | Usage / Quota [bar] % (resets in ...)`
-- **Wiersz 3:** `Pliki reguł | MCPs | 🛠️ Narzędzia | 🤖 Podagenci |  Git | 🛡️ Piaskownica`
+- **Wiersz 1:** `[Model] (effort) | Użytkownik | ⏱ Czas trwania sesji | Tytuł konwersacji`
+- **Wiersz 2:** `Context [bar] % | Quotas / Usage [bar] % (reset)`
+- **Wiersz 3:** `Pliki reguł | MCPs | 🛠️ Narzędzia | 🤖 Podagenci | 📄 Artefakty |  VCS | 🛡️ Piaskownica`
 - **Wiersz 4:** `Tokens X (in: X, out: X, cache: X) | Cache: XX% hit (hit/miss)`
-- **Wiersz 5:** `▸▸ Stan agenta / Tryb wykonania (auto mode)`
+- **Wiersz 5:** `✋ CONFIRM | ▸▸ Stan agenta / Tryb (auto/accept-edits/plan) | [NORMAL/INSERT] | 📬 queued | vX.Y.Z`
 
 #### 2. Układ adaptacyjny jednoliniowy (Inline) — `--layout=inline`
 Responsywny pasek jednoliniowy z dynamicznym dopasowaniem segmentów do szerokości okna (`terminal_width`), eliminujący nieestetyczne zawijanie wierszy w węższych terminalach.
@@ -35,14 +35,15 @@ Responsywny pasek jednoliniowy z dynamicznym dopasowaniem segmentów do szeroko�
   `Tokens 37k (in: 2, out: 15, cache: 37k)`.
 - **Wskaźnik Cache Hit / Miss** — procent trafień w pamięć podręczną prompt cache oraz liczby tokenów obsłużonych z cache vs przetworzonych na nowo (np. `Cache: 99.9% hit (37k hit, 2 miss)` lub `⚡ 99.9% hit`).
 - **Wykorzystanie narzędzi (Tool Usage)** — sumaryczna liczba wykonanych operacji narzędziowych (`🛠️ 86 tools`), aktywne narzędzie oraz rozbicie na poszczególne narzędzia z dedykowanymi ikonami.
-- **Podagenci (Subagents)** — bieżący licznik uruchomionych i aktywnych instancji podagentów (`🤖 2 subagents`).
+- **Pełna zgodność z najnowszym schematem `agy`** — obsługuje `status` (fallback: `agent_state`), mapę `quotas` (`remaining_fraction`, `remaining_amount`, `reset_in_seconds`, `disabled`), `mode` (`auto`, `accept-edits`, `plan`), `artifacts_count`, `tool_confirmation_active`, `queued_messages_count`, `title`, `vim.mode` (`NORMAL`/`INSERT`), `vcs.type` (`git`/`jj`/`hg`), relatywną ścieżkę `workspace.project_dir`, `email` oraz `version`.
+- **Podagenci (Subagents)** — rozróżnia uruchomionych i łączną liczbę podagentów (`🤖 1/2 subagents`).
 - **Wykrywanie MCP oraz plików reguł** — automatyczne zliczanie aktywnych serwerów MCP (`4 MCPs`) i plików konfiguracyjnych projektu (`CLAUDE.md`, `GEMINI.md`, rules).
 - **Wizualny pasek Context Window** — graficzny pasek postępu zużycia tokenów z adaptacyjnymi kolorami:
   - Zielony: poniżej 60%
   - Żółty: 60% – 85%
   - Czerwony: powyżej 85%
-- **Wskaźnik stanu agenta** — czytelne odznaki (`● IDLE`, `⚡ WORKING`, `⚙ TOOL`, `🔍 REVIEW`, `🔑 AUTH`, `⏳ INIT`, `✖ ERROR`).
-- **Obsługa cyklu życia sesji i zerowanie metryk (`/new` / ładowanie)** — automatyczne wykrywanie nowej sesji oraz komendy `/new`. Czyszczenie pamięci podręcznej i resetowanie wskaźników (tokeny, narzędzia, podagenci, czas trwania) przy starcie sesji, zapobiegające wyciekaniu danych z poprzednich konwersacji.
+- **Wskaźnik stanu agenta** — czytelne odznaki (`● IDLE`, `⚡ WORKING`, `⚙ TOOL`, `🔍 REVIEW`, `🔑 AUTH`, `⏳ INIT`, `✖ ERROR`, `✋ CONFIRM`).
+- **Obsługa cyklu życia sesji i izolowany cache per konwersacja** — automatyczne wykrywanie nowej sesji oraz komendy `/new`. Pliki cache transkryptu w katalogu tymczasowym są rozdzielone per `conversation_id`, dzięki czemu wiele równoległych okien lub sesji `agy server` nie nadpisuje swoich metryk.
 - **Wysoka wydajność i brak zależności** — czysty Node.js (moduły standardowe), przyrostowy odczyt transkryptu z cache'owaniem plikowym poniżej 2 ms.
 
 ---
@@ -74,10 +75,15 @@ Dodaj lub zmodyfikuj sekcję `statusLine` w pliku `~/.gemini/antigravity-cli/set
 {
   "statusLine": {
     "type": "command",
-    "command": "node C:\\Users\\TwojUzytkownik\\Documents\\Code\\skrypty\\antigravity\\statusline.js --layout=stacked"
+    "command": "node C:\\Users\\TwojUzytkownik\\Documents\\Code\\skrypty\\antigravity\\statusline.js --layout=stacked",
+    "enabled": true,
+    "stack_with_default": false
   }
 }
 ```
+
+> [!TIP]
+> `agy` obsługuje także natywny pasek postępu **OSC 9;4** (`AGY_CLI_OSC94=on/off`) oraz opcjonalny tytuł karty terminala (`terminalTitle` w `/config`).
 
 Możesz także zdefiniować układ domyślny za pomocą zmiennej środowiskowej:
 - `STATUSLINE_LAYOUT=stacked` (lub `inline`)

@@ -24,7 +24,7 @@
  *  - Zero external dependencies (uses native Node.js standard library).
  *  - Built-in --test, --demo, and --help modes for standalone verification.
  * 
- * Configuration in Antigravity CLI:
+ * Configuration in Antigravity CLI (agy):
  *  - Slash command inside CLI:
  *      /statusline node <full-path-to-statusline.js> --layout=stacked
  *    or for adaptive single-line bar:
@@ -33,9 +33,13 @@
  *      {
  *        "statusLine": {
  *          "type": "command",
- *          "command": "node <full-path-to-statusline.js> --layout=stacked"
+ *          "command": "node <full-path-to-statusline.js> --layout=stacked",
+ *          "enabled": true,
+ *          "stack_with_default": false
  *        }
  *      }
+ *  - Note: agy also supports native OSC 9;4 progress bars (AGY_CLI_OSC94=on/off)
+ *    and opt-in tab titles via `terminalTitle` in /config.
  */
 
 const fs = require('fs');
@@ -212,19 +216,31 @@ function formatAgentState(state, isAscii = false) {
   }
 }
 
-// --- Session Lifecycle & Trans Cache Constants ---
-const SESSION_STATE_FILE = path.join(os.tmpdir(), 'agy_statusline_session.json');
-const TRANS_CACHE_FILE = path.join(os.tmpdir(), 'agy_statusline_trans_cache.json');
+// --- Session Lifecycle & Trans Cache Helpers ---
+function sanitizeCacheKey(id) {
+  if (!id || typeof id !== 'string') return 'default';
+  return id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'default';
+}
+
+function getSessionStateFile(sessionId) {
+  return path.join(os.tmpdir(), `agy_statusline_session_${sanitizeCacheKey(sessionId)}.json`);
+}
+
+function getTransCacheFile(sessionId) {
+  return path.join(os.tmpdir(), `agy_statusline_trans_cache_${sanitizeCacheKey(sessionId)}.json`);
+}
 
 /**
  * Handles session lifecycle: detects new session on startup load or /new command,
- * and clears stale transcript cache / status data.
+ * and initializes scoped session state without colliding across concurrent windows.
  */
 function handleSessionLifecycle(sessionId) {
+  const stateFile = getSessionStateFile(sessionId);
+  const transCacheFile = getTransCacheFile(sessionId);
   let savedState = null;
   try {
-    if (fs.existsSync(SESSION_STATE_FILE)) {
-      savedState = JSON.parse(fs.readFileSync(SESSION_STATE_FILE, 'utf8'));
+    if (fs.existsSync(stateFile)) {
+      savedState = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
     }
   } catch {}
 
@@ -233,8 +249,8 @@ function handleSessionLifecycle(sessionId) {
   if (isNewSession) {
     // Clear transcript cache immediately when loading a new session or running /new
     try {
-      if (fs.existsSync(TRANS_CACHE_FILE)) {
-        fs.unlinkSync(TRANS_CACHE_FILE);
+      if (fs.existsSync(transCacheFile)) {
+        fs.unlinkSync(transCacheFile);
       }
     } catch {}
 
@@ -244,7 +260,7 @@ function handleSessionLifecycle(sessionId) {
     };
 
     try {
-      fs.writeFileSync(SESSION_STATE_FILE, JSON.stringify(newState), 'utf8');
+      fs.writeFileSync(stateFile, JSON.stringify(newState), 'utf8');
     } catch {}
 
     return { isNewSession: true, startTime: newState.startTime };
@@ -292,7 +308,7 @@ function findTranscriptPath(payload) {
 /**
  * Parses transcript with incremental file caching for sub-millisecond lookups.
  */
-function getTranscriptStats(filePath) {
+function getTranscriptStats(filePath, sessionId) {
   if (!filePath || !fs.existsSync(filePath)) return null;
 
   try {
@@ -312,7 +328,7 @@ function getTranscriptStats(filePath) {
       };
     }
 
-    const cacheFile = TRANS_CACHE_FILE;
+    const cacheFile = getTransCacheFile(sessionId);
     let cache = null;
 
     try {
@@ -497,16 +513,106 @@ function getContextFiles(cwd) {
 }
 
 /**
+ * Truncates plain text to a maximum character length with ellipsis.
+ */
+function truncateText(str, maxLen) {
+  if (!str || typeof str !== 'string') return '';
+  if (maxLen <= 0) return '';
+  if (str.length <= maxLen) return str;
+  return maxLen <= 3 ? str.slice(0, maxLen) : str.slice(0, maxLen - 1) + '…';
+}
+
+/**
+ * Formats a workspace display path relative to project_dir when inside a subdirectory.
+ */
+function formatWorkspacePath(cwd, projectDir) {
+  if (!cwd) return '';
+  if (projectDir && cwd !== projectDir) {
+    const rel = path.relative(projectDir, cwd);
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+      const base = path.basename(projectDir) || projectDir;
+      return `${base}/${rel.replace(/\\/g, '/')}`;
+    }
+  }
+  return path.basename(cwd) || cwd;
+}
+
+/**
+ * Formats agy cycle mode enum into a readable label.
+ */
+function formatCycleMode(mode) {
+  if (!mode || typeof mode !== 'string') return null;
+  switch (mode.toLowerCase()) {
+    case 'auto':
+      return 'auto mode on (shift+tab to cycle)';
+    case 'accept-edits':
+      return 'accept-edits mode (shift+tab to cycle)';
+    case 'plan':
+      return 'plan mode (shift+tab to cycle)';
+    default:
+      return `${mode} mode`;
+  }
+}
+
+/**
+ * Parses agy `payload.quotas` map into normalized quota bucket summaries.
+ * Each bucket in agy may have: remaining_fraction, remaining_amount, reset_time, reset_in_seconds, disabled.
+ */
+function extractQuotaBuckets(quotas) {
+  if (!quotas || typeof quotas !== 'object' || Array.isArray(quotas)) return [];
+  const buckets = [];
+  for (const [id, info] of Object.entries(quotas)) {
+    if (!info || typeof info !== 'object' || info.disabled) continue;
+
+    let usedPct = null;
+    if (typeof info.remaining_fraction === 'number' && !isNaN(info.remaining_fraction)) {
+      usedPct = Math.round(Math.max(0, Math.min(100, (1 - info.remaining_fraction) * 100)) * 10) / 10;
+    }
+
+    let resetsIn = null;
+    if (typeof info.reset_in_seconds === 'number' && info.reset_in_seconds > 0) {
+      resetsIn = formatDuration(info.reset_in_seconds * 1000);
+    } else if (info.reset_time) {
+      const ts = typeof info.reset_time === 'number'
+        ? (info.reset_time > 1e12 ? info.reset_time : info.reset_time * 1000)
+        : Date.parse(info.reset_time);
+      if (!isNaN(ts) && ts > Date.now()) {
+        resetsIn = formatDuration(ts - Date.now());
+      }
+    }
+
+    const label = id
+      .replace(/_quota$/i, '')
+      .replace(/^five_hour$/i, '5h')
+      .replace(/^seven_day$/i, '7d')
+      .replace(/_/g, ' ');
+
+    if (usedPct !== null || typeof info.remaining_amount === 'number') {
+      buckets.push({
+        id,
+        label,
+        usedPct,
+        remainingAmount: typeof info.remaining_amount === 'number' ? info.remaining_amount : null,
+        resetsIn
+      });
+    }
+  }
+  return buckets;
+}
+
+/**
  * Aggregates all metrics from payload and transcripts.
  */
 function extractMetrics(payload) {
   const convId = payload.conversation_id || payload.session_id || process.env.CONVERSATION_ID;
   const sessionInfo = handleSessionLifecycle(convId);
   const transPath = findTranscriptPath(payload);
-  const trans = transPath ? getTranscriptStats(transPath) : null;
+  const trans = transPath ? getTranscriptStats(transPath, convId) : null;
 
   const ctx = payload.context_window || {};
-  const cwd = payload.cwd || payload.workspace?.current_dir || process.cwd();
+  const cwd = payload.workspace?.current_dir || payload.cwd || process.cwd();
+  const projectDir = payload.workspace?.project_dir || null;
+  const workspaceLabel = formatWorkspacePath(cwd, projectDir);
 
   // Determine if this is a fresh session (loading or /new) without user message activity yet
   const hasTransData = Boolean(trans && (trans.totalIn > 0 || trans.totalOut > 0 || trans.totalTools > 0 || trans.totalCacheRead > 0));
@@ -514,6 +620,9 @@ function extractMetrics(payload) {
                      (typeof ctx.total_output_tokens === 'number' && ctx.total_output_tokens > 0) ||
                      (typeof ctx.used_percentage === 'number' && ctx.used_percentage > 0);
   const isFresh = !hasTransData && !hasCtxData;
+
+  // Agent state: prefer agy's `status`, fall back to legacy `agent_state`
+  const agentState = payload.status || payload.agent_state || 'idle';
 
   // Tokens
   const inTokens = isFresh ? 0 : (typeof ctx.total_input_tokens === 'number'
@@ -580,14 +689,26 @@ function extractMetrics(payload) {
         : (typeof payload.tools === 'number' ? payload.tools : (trans?.totalTools ?? 0))));
 
   const toolCounts = isFresh ? {} : (payload.tool_breakdown || payload.tool_usage || trans?.toolCounts || {});
-  const activeTool = isFresh ? null : (payload.active_tool || (payload.agent_state === 'tool_use' ? trans?.lastTool : null));
+  const activeTool = isFresh ? null : (payload.active_tool || (agentState === 'tool_use' ? trans?.lastTool : null));
 
-  // Subagents
-  const subagentCount = isFresh ? 0 : (typeof payload.subagent_count === 'number'
-    ? payload.subagent_count
-    : (Array.isArray(payload.subagents)
-        ? payload.subagents.length
-        : (typeof payload.subagents === 'number' ? payload.subagents : (trans?.subagentsCount ?? 0))));
+  // Subagents: support agy array of { name, role, status }, count, or transcript fallback
+  let subagentCount = 0;
+  let subagentRunning = 0;
+  let subagentActiveRoles = [];
+  if (Array.isArray(payload.subagents)) {
+    subagentCount = payload.subagents.length;
+    const running = payload.subagents.filter(s => s && typeof s === 'object' && s.status === 'running');
+    subagentRunning = running.length;
+    subagentActiveRoles = running.map(s => s.role || s.name).filter(Boolean);
+  } else if (!isFresh) {
+    if (typeof payload.subagent_count === 'number') {
+      subagentCount = payload.subagent_count;
+    } else if (typeof payload.subagents === 'number') {
+      subagentCount = payload.subagents;
+    } else {
+      subagentCount = trans?.subagentsCount ?? 0;
+    }
+  }
 
   // MCPs & Context files
   const mcpCount = typeof payload.mcp_count === 'number' ? payload.mcp_count : getMcpCount(cwd);
@@ -604,9 +725,14 @@ function extractMetrics(payload) {
   }
   const durationStr = formatDuration(durationMs);
 
-  // Rate limits / Usage
-  const rateLimitUsed = payload.rate_limits?.five_hour?.used_percentage ?? payload.usage_percentage ?? null;
-  let rateLimitResetsIn = payload.rate_limits?.resets_in || null;
+  // Quotas (agy `payload.quotas` map) with legacy `rate_limits` fallback
+  const quotaBuckets = extractQuotaBuckets(payload.quotas);
+  const rateLimitUsed = quotaBuckets.length > 0
+    ? quotaBuckets[0].usedPct
+    : (payload.rate_limits?.five_hour?.used_percentage ?? payload.usage_percentage ?? null);
+  let rateLimitResetsIn = quotaBuckets.length > 0
+    ? quotaBuckets[0].resetsIn
+    : (payload.rate_limits?.resets_in || null);
   if (!rateLimitResetsIn && payload.rate_limits?.five_hour?.resets_at) {
     const diff = (payload.rate_limits.five_hour.resets_at * 1000) - Date.now();
     if (diff > 0) rateLimitResetsIn = formatDuration(diff);
@@ -618,17 +744,31 @@ function extractMetrics(payload) {
     ? ctx.used_percentage
     : (maxTokens > 0 ? (totalTokens / maxTokens) * 100 : 0);
 
-  // User & Model
-  const user = payload.user || process.env.USERNAME || process.env.USER || 'user';
-  const modelName = payload.model?.display_name || payload.model?.id || 'Gemini 3.8 Flash';
+  // User, Email & Model
+  const email = payload.email || null;
+  const user = payload.user || (email ? email.split('@')[0] : null) || process.env.USERNAME || process.env.USER || 'user';
+  const modelName = payload.model?.display_name || payload.model?.id || 'No model';
   const effort = payload.model?.effort || null;
+
+  // Cycle Mode (`payload.mode` or legacy `payload.mode_text`)
+  const modeText = payload.mode_text || formatCycleMode(payload.mode);
+
+  // Artifacts count (prefer agy's plural `artifacts_count`)
+  const artifactCount = isFresh ? 0 : (payload.artifacts_count ?? payload.artifact_count ?? 0);
 
   return {
     user,
+    email,
     cwd,
+    workspaceLabel,
+    title: typeof payload.title === 'string' && payload.title.trim() ? payload.title.trim() : null,
+    version: typeof payload.version === 'string' && payload.version.trim() ? payload.version.trim() : null,
     modelName,
     effort,
-    agentState: payload.agent_state || 'idle',
+    agentState,
+    vimMode: payload.vim?.mode ? String(payload.vim.mode).toUpperCase() : null,
+    toolConfirmationActive: Boolean(payload.tool_confirmation_active),
+    queuedMessagesCount: typeof payload.queued_messages_count === 'number' ? payload.queued_messages_count : 0,
     usedPct,
     totalTokens,
     maxTokens,
@@ -642,17 +782,20 @@ function extractMetrics(payload) {
     toolCounts,
     activeTool,
     subagentCount,
+    subagentRunning,
+    subagentActiveRoles,
     mcpCount,
     contextFiles,
     durationStr,
+    quotaBuckets,
     rateLimitUsed,
     rateLimitResetsIn,
     planTier: payload.plan_tier,
-    modeText: payload.mode_text,
+    modeText,
     vcs: payload.vcs,
     sandbox: payload.sandbox,
     taskCount: isFresh ? 0 : (payload.task_count || 0),
-    artifactCount: isFresh ? 0 : (payload.artifact_count || 0),
+    artifactCount,
     costEstimated: isFresh ? 0 : (payload.cost?.estimated || payload.cost?.total_cost_usd || 0),
     terminalWidth: payload.terminal_width || (process.stdout.columns || 110)
   };
@@ -722,20 +865,40 @@ function getToolIcon(name, isAscii = false) {
  */
 function renderStackedLayout(m, isAscii = false) {
   const sep = `${C.gray} | ${C.reset}`;
+  const termWidth = m.terminalWidth || 110;
 
-  // --- Line 1: [Model] | User | Duration ---
-  const modelSeg = `${C.brightCyan}[${m.modelName}]${C.reset}`;
+  // --- Line 1: [Model] (effort) | User | Duration | Title ---
+  const effortTag = m.effort ? ` ${C.dim}(${m.effort})${C.reset}` : '';
+  const modelSeg = `${C.brightCyan}[${m.modelName}]${C.reset}${effortTag}`;
   const userSeg = `${C.brightYellow}${m.user}${C.reset}`;
   const clockIcon = isAscii ? 'time:' : '⏱ ';
   const durSeg = `${C.gray}${clockIcon}${m.durationStr}${C.reset}`;
-  const line1 = [modelSeg, userSeg, durSeg].join(sep);
+  const line1Parts = [modelSeg, userSeg, durSeg];
+  if (m.title) {
+    const usedLen = visibleLength(line1Parts.join(sep)) + 4;
+    const avail = Math.max(12, termWidth - usedLen);
+    if (avail >= 12) {
+      line1Parts.push(`${C.italic}${C.white}${truncateText(m.title, Math.min(avail, 40))}${C.reset}`);
+    }
+  }
+  const line1 = line1Parts.join(sep);
 
-  // --- Line 2: Context Bar | Usage / Quota Bar ---
+  // --- Line 2: Context Bar | Quota / Usage Bar ---
   const ctxBar = renderProgressBar(m.usedPct, 8, isAscii, '█', '░', m.usedPct >= 60 ? null : C.brightGreen);
   const ctxSeg = `${C.gray}Context ${ctxBar.bar} ${C.brightGreen}${ctxBar.pct}${C.reset}`;
 
   let usageSeg = '';
-  if (typeof m.rateLimitUsed === 'number') {
+  if (m.quotaBuckets && m.quotaBuckets.length > 0) {
+    const renderedBuckets = m.quotaBuckets.slice(0, 2).map(b => {
+      if (b.usedPct !== null) {
+        const usageBar = renderProgressBar(b.usedPct, 6, isAscii, '█', '░', b.usedPct >= 85 ? C.brightRed : C.brightBlue);
+        const resetNote = b.resetsIn ? ` ${C.gray}(${b.resetsIn})${C.reset}` : '';
+        return `${C.gray}${b.label} ${usageBar.bar} ${b.usedPct >= 85 ? C.brightRed : C.brightBlue}${usageBar.pct}${C.reset}${resetNote}`;
+      }
+      return `${C.gray}${b.label}: ${C.brightBlue}${b.remainingAmount} left${C.reset}`;
+    });
+    usageSeg = renderedBuckets.join(sep);
+  } else if (typeof m.rateLimitUsed === 'number') {
     const usageBar = renderProgressBar(m.rateLimitUsed, 8, isAscii, '█', '░', C.brightBlue);
     const resetNote = m.rateLimitResetsIn ? ` ${C.gray}(resets in ${m.rateLimitResetsIn})${C.reset}` : '';
     usageSeg = `${C.gray}Usage ${usageBar.bar} ${C.brightBlue}${usageBar.pct}${C.reset}${resetNote}`;
@@ -746,46 +909,71 @@ function renderStackedLayout(m, isAscii = false) {
   }
   const line2 = usageSeg ? [ctxSeg, usageSeg].join(sep) : ctxSeg;
 
-  // --- Line 3: Files | MCPs | Tools | Subagents | VCS ---
-  const line3Parts = [];
+  // --- Line 3: Files | MCPs | Tools | Subagents | Artifacts | VCS | Sandbox ---
+  const baseLine3Parts = [];
   if (m.contextFiles && m.contextFiles.length > 0) {
     const count = m.contextFiles.length;
     const names = m.contextFiles.map(f => f.replace(/^\d+\s+/, '')).join(', ');
-    line3Parts.push(`${C.gray}${count} ${names}${C.reset}`);
+    baseLine3Parts.push(`${C.gray}${count} ${names}${C.reset}`);
   }
   if (m.mcpCount > 0) {
-    line3Parts.push(`${C.gray}${m.mcpCount} ${m.mcpCount === 1 ? 'MCP' : 'MCPs'}${C.reset}`);
+    baseLine3Parts.push(`${C.gray}${m.mcpCount} ${m.mcpCount === 1 ? 'MCP' : 'MCPs'}${C.reset}`);
   }
+  let toolIdx = -1;
   if (m.toolCount > 0) {
     const icon = isAscii ? '' : '🛠️ ';
-    let toolDetails = '';
-    if (m.toolCounts && Object.keys(m.toolCounts).length > 0) {
-      const breakdown = Object.entries(m.toolCounts)
-        .filter(([_, count]) => count > 0)
-        .sort((a, b) => b[1] - a[1])
-        .map(([name, count]) => `${getToolIcon(name, isAscii)}${name}: ${count}`)
-        .join(', ');
-      if (breakdown) {
-        toolDetails = ` (${breakdown})`;
-      }
-    } else if (m.activeTool) {
-      toolDetails = ` (${getToolIcon(m.activeTool, isAscii)}${m.activeTool})`;
-    }
-    line3Parts.push(`${C.cyan}${icon}${m.toolCount} ${m.toolCount === 1 ? 'tool' : 'tools'}${toolDetails}${C.reset}`);
+    toolIdx = baseLine3Parts.length;
+    baseLine3Parts.push(`${C.cyan}${icon}${m.toolCount} ${m.toolCount === 1 ? 'tool' : 'tools'}${C.reset}`);
   }
   if (m.subagentCount > 0) {
     const icon = isAscii ? '' : '🤖 ';
-    line3Parts.push(`${C.brightMagenta}${icon}${m.subagentCount} ${m.subagentCount === 1 ? 'subagent' : 'subagents'}${C.reset}`);
+    const subLabel = m.subagentRunning > 0
+      ? `${m.subagentRunning}/${m.subagentCount} subagents`
+      : `${m.subagentCount} ${m.subagentCount === 1 ? 'subagent' : 'subagents'}`;
+    baseLine3Parts.push(`${C.brightMagenta}${icon}${subLabel}${C.reset}`);
+  }
+  if (m.artifactCount > 0) {
+    const icon = isAscii ? '' : '📄 ';
+    baseLine3Parts.push(`${C.blue}${icon}${m.artifactCount} ${m.artifactCount === 1 ? 'art' : 'arts'}${C.reset}`);
   }
   if (m.vcs && m.vcs.branch) {
-    const icon = isAscii ? 'git:' : ' ';
+    const vcsType = m.vcs.type || 'git';
+    const icon = isAscii ? `${vcsType}:` : ' ';
     const dirty = m.vcs.dirty ? `${C.brightYellow}*${C.reset}` : '';
-    line3Parts.push(`${C.magenta}${icon}${m.vcs.branch}${dirty}${C.reset}`);
+    baseLine3Parts.push(`${C.magenta}${icon}${m.vcs.branch}${dirty}${C.reset}`);
   }
   if (m.sandbox && m.sandbox.enabled) {
-    line3Parts.push(isAscii ? `${C.green}[sbx]${C.reset}` : `${C.green}🛡️ sandbox${C.reset}`);
+    baseLine3Parts.push(isAscii ? `${C.green}[sbx]${C.reset}` : `${C.green}🛡️ sandbox${C.reset}`);
   }
-  const line3 = line3Parts.length > 0 ? line3Parts.join(sep) : `${C.gray}📁 ${path.basename(m.cwd)}${C.reset}`;
+
+  // Expand tool breakdown only if it fits cleanly within terminal width
+  if (toolIdx >= 0) {
+    const icon = isAscii ? '' : '🛠️ ';
+    const label = `${m.toolCount} ${m.toolCount === 1 ? 'tool' : 'tools'}`;
+    if (m.toolCounts && Object.keys(m.toolCounts).length > 0) {
+      const sorted = Object.entries(m.toolCounts)
+        .filter(([_, count]) => count > 0)
+        .sort((a, b) => b[1] - a[1]);
+      for (let limit = sorted.length; limit >= 1; limit--) {
+        const subset = sorted.slice(0, limit).map(([name, count]) => `${getToolIcon(name, isAscii)}${name}: ${count}`);
+        const suffix = limit < sorted.length ? ', …' : '';
+        const candidate = [...baseLine3Parts];
+        candidate[toolIdx] = `${C.cyan}${icon}${label} (${subset.join(', ')}${suffix})${C.reset}`;
+        if (visibleLength(candidate.join(sep)) <= termWidth) {
+          baseLine3Parts[toolIdx] = candidate[toolIdx];
+          break;
+        }
+      }
+    } else if (m.activeTool) {
+      const candidate = [...baseLine3Parts];
+      candidate[toolIdx] = `${C.cyan}${icon}${label} (${getToolIcon(m.activeTool, isAscii)}${m.activeTool})${C.reset}`;
+      if (visibleLength(candidate.join(sep)) <= termWidth) {
+        baseLine3Parts[toolIdx] = candidate[toolIdx];
+      }
+    }
+  }
+
+  const line3 = baseLine3Parts.length > 0 ? baseLine3Parts.join(sep) : `${C.gray}${isAscii ? '' : '📁 '}${m.workspaceLabel}${C.reset}`;
 
   // --- Line 4: Tokens (in, out, cache) | Cache hit / miss ---
   const totalFmt = formatTokens(m.totalTokens);
@@ -807,15 +995,31 @@ function renderStackedLayout(m, isAscii = false) {
 
   const line4 = cacheSeg ? [tokSeg, cacheSeg].join(sep) : tokSeg;
 
-  // --- Line 5: Mode / Status Prompt ---
-  let line5 = '';
+  // --- Line 5: Confirm Alert | Mode / Agent State | Vim | Queued | Version ---
+  const line5Parts = [];
+  if (m.toolConfirmationActive) {
+    line5Parts.push(isAscii
+      ? `${C.bgYellow}${C.black}${C.bold} [CONFIRM] ${C.reset}`
+      : `${C.bgYellow}${C.black}${C.bold} ✋ CONFIRM ${C.reset}`);
+  }
   if (m.modeText) {
     const arrow = isAscii ? '>> ' : '▸▸ ';
-    line5 = `${C.brightYellow}${arrow}${m.modeText}${C.reset}`;
+    line5Parts.push(`${C.brightYellow}${arrow}${m.modeText}${C.reset}`);
   } else {
-    const stateBadge = formatAgentState(m.agentState, isAscii);
-    line5 = `${stateBadge} ${C.dim}(Antigravity CLI)${C.reset}`;
+    line5Parts.push(`${formatAgentState(m.agentState, isAscii)} ${C.dim}(Antigravity CLI)${C.reset}`);
   }
+  if (m.vimMode) {
+    const vimColor = m.vimMode === 'INSERT' ? C.brightGreen : C.brightCyan;
+    line5Parts.push(`${vimColor}[${m.vimMode}]${C.reset}`);
+  }
+  if (m.queuedMessagesCount > 0) {
+    const icon = isAscii ? 'Q:' : '📬 ';
+    line5Parts.push(`${C.brightYellow}${icon}${m.queuedMessagesCount} queued${C.reset}`);
+  }
+  if (m.version) {
+    line5Parts.push(`${C.dim}v${m.version.replace(/^v/i, '')}${C.reset}`);
+  }
+  const line5 = line5Parts.join(sep);
 
   return [line1, line2, line3, line4, line5].join('\n');
 }
@@ -835,8 +1039,19 @@ function renderInlineLayout(m, options = {}) {
   if (style === 'powerline') sep = `${C.gray}  ${C.reset}`;
   if (isAscii) sep = `${C.gray} | ${C.reset}`;
 
-  // 1. Agent State
-  const stateSeg = formatAgentState(m.agentState, isAscii);
+  // 1. Agent State (+ Confirm Alert / Vim / Queued)
+  const confirmSeg = m.toolConfirmationActive
+    ? (isAscii ? `${C.bgYellow}${C.black}${C.bold} [CONFIRM] ${C.reset}` : `${C.bgYellow}${C.black}${C.bold} ✋ CONFIRM ${C.reset}`)
+    : '';
+  const stateSeg = confirmSeg || formatAgentState(m.agentState, isAscii);
+
+  const vimSeg = m.vimMode
+    ? `${m.vimMode === 'INSERT' ? C.brightGreen : C.brightCyan}[${m.vimMode}]${C.reset}`
+    : '';
+
+  const queuedSeg = m.queuedMessagesCount > 0
+    ? `${C.brightYellow}${isAscii ? 'Q:' : '📬 '}${m.queuedMessagesCount}${C.reset}`
+    : '';
 
   // 2. Model & Effort
   const effortSeg = m.effort ? `${C.dim}[${m.effort}]${C.reset}` : '';
@@ -887,24 +1102,27 @@ function renderInlineLayout(m, options = {}) {
   let subagentSeg = '';
   if (m.subagentCount > 0) {
     const icon = isAscii ? '' : '🤖 ';
-    subagentSeg = `${C.brightMagenta}${icon}${m.subagentCount} ${m.subagentCount === 1 ? 'subagent' : 'subagents'}${C.reset}`;
+    const subLabel = m.subagentRunning > 0
+      ? `${m.subagentRunning}/${m.subagentCount} subagents`
+      : `${m.subagentCount} ${m.subagentCount === 1 ? 'subagent' : 'subagents'}`;
+    subagentSeg = `${C.brightMagenta}${icon}${subLabel}${C.reset}`;
   }
 
-  // 6. VCS
+  // 6. VCS (git / jj / hg)
   let gitSeg = '';
   if (m.vcs && m.vcs.branch) {
+    const vcsType = m.vcs.type || 'git';
     const branch = m.vcs.branch;
     const dirty = m.vcs.dirty ? `${C.brightYellow}*${C.reset}` : '';
-    const icon = isAscii ? 'git:' : ' ';
+    const icon = isAscii ? `${vcsType}:` : ' ';
     gitSeg = `${C.magenta}${icon}${branch}${dirty}${C.reset}`;
   }
 
-  // 7. CWD
+  // 7. CWD / Workspace relative path
   let cwdSeg = '';
-  if (m.cwd) {
-    const folder = path.basename(m.cwd) || m.cwd;
+  if (m.workspaceLabel) {
     const icon = isAscii ? '' : '📁 ';
-    cwdSeg = `${C.cyan}${icon}${folder}${C.reset}`;
+    cwdSeg = `${C.cyan}${icon}${m.workspaceLabel}${C.reset}`;
   }
 
   // 8. Sandbox & Meta
@@ -943,19 +1161,19 @@ function renderInlineLayout(m, options = {}) {
     // Candidate segment combinations in priority order
     const candidateSets = [
       // 1. Everything with full tool breakdown
-      [stateSeg, modelFull, ctxSeg, tokFullSeg, cacheHitSeg, toolsFullSeg, subagentSeg, gitSeg, cwdSeg, sandboxSeg, tasksSeg, artifactsSeg, costSeg],
+      [stateSeg, vimSeg, queuedSeg, modelFull, ctxSeg, tokFullSeg, cacheHitSeg, toolsFullSeg, subagentSeg, gitSeg, cwdSeg, sandboxSeg, tasksSeg, artifactsSeg, costSeg],
       // 2. Drop cost, artifacts, tasks, sandbox
-      [stateSeg, modelFull, ctxSeg, tokFullSeg, cacheHitSeg, toolsFullSeg, subagentSeg, gitSeg, cwdSeg],
+      [stateSeg, vimSeg, queuedSeg, modelFull, ctxSeg, tokFullSeg, cacheHitSeg, toolsFullSeg, subagentSeg, gitSeg, cwdSeg],
       // 3. Compact tools & subagents
-      [stateSeg, modelFull, ctxSeg, tokFullSeg, cacheHitSeg, toolsShortSeg, subagentSeg, gitSeg, cwdSeg],
+      [stateSeg, vimSeg, queuedSeg, modelFull, ctxSeg, tokFullSeg, cacheHitSeg, toolsShortSeg, subagentSeg, gitSeg, cwdSeg],
       // 4. Drop subagents & CWD (keep full token breakdown)
-      [stateSeg, modelFull, ctxSeg, tokFullSeg, cacheHitSeg, toolsShortSeg, gitSeg],
+      [stateSeg, vimSeg, queuedSeg, modelFull, ctxSeg, tokFullSeg, cacheHitSeg, toolsShortSeg, gitSeg],
       // 5. Compact tokens
-      [stateSeg, modelFull, ctxSeg, tokShortSeg, cacheHitSeg, toolsShortSeg, gitSeg, cwdSeg],
+      [stateSeg, vimSeg, queuedSeg, modelFull, ctxSeg, tokShortSeg, cacheHitSeg, toolsShortSeg, gitSeg, cwdSeg],
       // 6. Short model & drop tools
-      [stateSeg, modelShort, ctxSeg, tokShortSeg, cacheHitSeg, gitSeg, cwdSeg],
+      [stateSeg, vimSeg, queuedSeg, modelShort, ctxSeg, tokShortSeg, cacheHitSeg, gitSeg, cwdSeg],
       // 7. Drop cache & CWD
-      [stateSeg, modelShort, ctxSeg, tokShortSeg, gitSeg],
+      [stateSeg, queuedSeg, modelShort, ctxSeg, tokShortSeg, gitSeg],
       // 8. Minimal: State, Model, Ctx, Short Tokens
       [stateSeg, modelShort, ctxSeg, tokShortSeg],
       // 9. Bare minimum
@@ -1043,16 +1261,25 @@ function runDemo() {
   console.log(renderStackedLayout(extractMetrics(demoClaudePayload), false));
   console.log('\n' + '─'.repeat(80) + '\n');
 
-  console.log(`${C.bold}${C.brightWhite}[Mode 2: Live Antigravity Metrics in Stacked Layout]${C.reset}\n`);
+  console.log(`${C.bold}${C.brightWhite}[Mode 2: Live Antigravity CLI (agy) Schema in Stacked Layout]${C.reset}\n`);
   const demoAgyStacked = {
-    user: 'damador',
+    email: 'damador@example.com',
+    title: 'Refactor statusline payload parser',
+    version: '1.6.2',
     duration_ms: 780000,
-    cwd: process.cwd(),
-    agent_state: 'working',
+    workspace: {
+      project_dir: process.cwd(),
+      current_dir: path.join(process.cwd(), 'src')
+    },
+    status: 'working',
+    mode: 'auto',
+    vim: { mode: 'NORMAL' },
+    queued_messages_count: 2,
+    tool_confirmation_active: true,
     model: {
       id: 'gemini-3.8-flash',
-      display_name: 'Gemini 3.8 Flash',
-      effort: 'high'
+      display_name: 'Gemini Helium',
+      effort: 'medium'
     },
     context_window: {
       total_input_tokens: 376000,
@@ -1061,14 +1288,20 @@ function runDemo() {
       context_window_size: 1048576,
       used_percentage: 24.5
     },
-    plan_tier: 'Pro',
+    quotas: {
+      five_hour: { remaining_fraction: 0.62, reset_in_seconds: 5400 },
+      weekly: { remaining_fraction: 0.85, reset_in_seconds: 172800 }
+    },
     tool_count: 86,
     tool_breakdown: { run_command: 42, read_file: 28, edit_file: 16 },
-    subagent_count: 2,
+    subagents: [
+      { name: 'research-1', role: 'Codebase Researcher', status: 'running' },
+      { name: 'test-1', role: 'Test Runner', status: 'completed' }
+    ],
+    artifacts_count: 3,
     mcp_count: 4,
-    vcs: { branch: 'main', dirty: true },
-    sandbox: { enabled: true },
-    mode_text: 'working on code updates'
+    vcs: { type: 'git', branch: 'main', dirty: true },
+    sandbox: { enabled: true }
   };
   console.log(renderStackedLayout(extractMetrics(demoAgyStacked), false));
   console.log('\n' + '─'.repeat(80) + '\n');
@@ -1167,9 +1400,13 @@ ${C.yellow}Konfiguracja w Antigravity CLI (agy):${C.reset}
      {
        "statusLine": {
          "type": "command",
-         "command": "node \\"${__filename.replace(/\\/g, '\\\\')}\\" --layout=stacked"
+         "command": "node \\"${__filename.replace(/\\/g, '\\\\')}\\" --layout=stacked",
+         "enabled": true,
+         "stack_with_default": false
        }
      }
+     Uwaga: agy wspiera także natywny pasek postępu OSC 9;4 (AGY_CLI_OSC94=on/off)
+     oraz opcjonalny tytuł karty terminala (terminalTitle w /config).
 
 ${C.yellow}Opcje wiersza poleceń i tryby pracy:${C.reset}
   --layout=stacked    Układ wielowierszowy (5 wierszy z metrykami jak w Claude Code)
@@ -1206,14 +1443,20 @@ function main() {
 
   if (ARGS.includes('--test')) {
     const testPayload = {
-      product: 'antigravity',
-      agent_state: 'idle',
+      status: 'idle',
+      mode: 'auto',
+      version: '1.6.2',
+      title: 'Statusline schema check',
+      vim: { mode: 'NORMAL' },
       terminal_width: process.stdout.columns || 120,
-      cwd: process.cwd(),
+      workspace: {
+        project_dir: process.cwd(),
+        current_dir: process.cwd()
+      },
       model: {
         id: 'gemini-3.8-flash',
-        display_name: 'Gemini 3.8 Flash',
-        effort: 'high'
+        display_name: 'Gemini Helium',
+        effort: 'medium'
       },
       context_window: {
         total_input_tokens: 145000,
@@ -1221,6 +1464,9 @@ function main() {
         cache_read_tokens: 1250000,
         context_window_size: 1048576,
         used_percentage: 14.97
+      },
+      quotas: {
+        five_hour: { remaining_fraction: 0.72, reset_in_seconds: 3900 }
       },
       vcs: {
         type: 'git',
@@ -1232,7 +1478,11 @@ function main() {
       },
       tool_count: 24,
       tool_breakdown: { run_command: 14, read_file: 7, edit_file: 3 },
-      subagent_count: 1,
+      subagents: [
+        { name: 'research-1', role: 'Researcher', status: 'running' },
+        { name: 'worker-1', role: 'Editor', status: 'completed' }
+      ],
+      artifacts_count: 2,
       mcp_count: 4,
       cost: {
         estimated: 0.015
