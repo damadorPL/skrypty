@@ -629,8 +629,49 @@
             Write-Host "❌ Could not check/update Antigravity CLI (agy): $($_.Exception.Message)" -ForegroundColor Red
             Add-SummaryEntry "Agent" "agy" $currentAgyVersion "-" "Error"
         }
+
+        # -----------------------------------------------------------------------
+        # Cua Driver (cua-driver)
+        # -----------------------------------------------------------------------
+        if (Get-Command cua-driver -ErrorAction SilentlyContinue) {
+            Write-SectionHeader "Cua Driver (cua-driver)"
+            $currentCuaVersion = $null
+            try {
+                Write-Progress -Activity "Checking Cua Driver" -Status "Checking for updates..." -PercentComplete -1
+                $cuaCheck = (cua-driver check-update --json 2>$null | Out-String | ConvertFrom-Json)
+                Write-Progress -Activity "Checking Cua Driver" -Completed
+
+                $currentCuaVersion = $cuaCheck.current_version
+                $latestCuaVersion = $cuaCheck.latest_version
+                if ($currentCuaVersion) {
+                    Write-Host "Installed Version: $currentCuaVersion" -ForegroundColor Gray
+                }
+                if ($latestCuaVersion) {
+                    Write-Host "Latest Version:    $latestCuaVersion ($($cuaCheck.selected_channel))" -ForegroundColor Gray
+                }
+
+                if ($cuaCheck.update_available) {
+                    Write-Host "⚠️  Newer version available ($latestCuaVersion). Updating cua-driver..." -ForegroundColor Yellow
+                    Write-Progress -Activity "Updating Cua Driver" -Status "Running cua-driver update --apply..." -PercentComplete -1
+                    $null = (cua-driver update --apply 2>&1) | Out-String
+                    Write-Progress -Activity "Updating Cua Driver" -Completed
+
+                    $rawNewCua = (cua-driver --version 2>$null | Out-String).Trim()
+                    $newCuaVersion = if ($rawNewCua -match '(\d+\.\d+\.\d+(?:-[\w.]+)?)') { $Matches[1] } else { $latestCuaVersion }
+                    Write-Host "✅ cua-driver updated successfully ($currentCuaVersion -> $newCuaVersion)." -ForegroundColor Green
+                    Add-SummaryEntry "Agent" "cua-driver" $currentCuaVersion $newCuaVersion "Updated"
+                } else {
+                    Write-Host "✅ cua-driver is already up to date." -ForegroundColor Green
+                    Add-SummaryEntry "Agent" "cua-driver" $currentCuaVersion $currentCuaVersion "Up to date"
+                }
+            } catch {
+                Write-Progress -Activity "Updating Cua Driver" -Completed
+                Write-Host "❌ Could not check/update cua-driver: $($_.Exception.Message)" -ForegroundColor Red
+                Add-SummaryEntry "Agent" "cua-driver" $currentCuaVersion "-" "Error"
+            }
+        }
     } else {
-        Add-SummaryEntry "Agent" "claude / agy" "-" "-" "Skipped"
+        Add-SummaryEntry "Agent" "claude / agy / cua-driver" "-" "-" "Skipped"
     }
 
     # ===========================================================================
