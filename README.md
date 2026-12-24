@@ -6,7 +6,7 @@ Zbiór pomocniczych skryptów (Python, PowerShell, Bash, JavaScript / Node.js) o
 
 | Katalog | Platforma | Zawartość | Dokumentacja |
 |---|---|---|---|
-| `antigravity/` | Cross-platform | Pasek stanu (`statusline.js`) dla Antigravity CLI (`agy`) i Claude Code | [antigravity/README.md](antigravity/README.md) |
+| `antigravity/` | Cross-platform | Pasek stanu (`statusline.js`) oraz aktualizator wtyczek (`update-plugins.js`) dla Antigravity CLI (`agy`), Antigravity IDE i Claude Code | [antigravity/README.md](antigravity/README.md) |
 | `cleanup/` | Windows | Czyszczenie starych wersji aplikacji, cache Node.js/V8 oraz npm/pnpm (`cleanup-apps-and-caches.js`) | [cleanup/README.md](cleanup/README.md) |
 | `cloudflare/` | Cross-platform | Szablon i skrypt wdrażający ustawienia Cloudflare dla WordPress (`apply-wp-settings.js`) | [cloudflare/README.md](cloudflare/README.md) |
 | `linux/` | Linux (Debian/Ubuntu) | Alias aktualizacji APT (`.bash_aliases`) oraz usuwanie starych jąder (`remove_old_kernels.sh`) | [linux/README.md](linux/README.md) |

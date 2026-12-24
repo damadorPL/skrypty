@@ -120,3 +120,39 @@ node statusline.js --test
 # Test w trybie czystego ASCII
 node statusline.js --test --ascii
 ```
+
+---
+
+## update-plugins.js
+
+> **Cross-platform (Windows / macOS / Linux)** — wymaga środowiska Node.js (v18+).
+
+Skrypt aktualizujący zainstalowane wtyczki współdzielone przez **Google Antigravity CLI (`agy`)** oraz **Antigravity IDE** (`~/.gemini/config/plugins/`). Ponieważ `agy plugin` nie posiada wbudowanej komendy `update`, skrypt dynamicznie pobiera listę zainstalowanych wtyczek (`agy plugin list --json`) i aktualizuje je:
+- **Wtyczki z marketplace** (np. `antigravity-plugins-official`) — przez `agy plugin install <name>@<source>`.
+- **Lokalne wtyczki Git** — przez `git pull --ff-only`.
+- **Zachowanie stanu `enabled`/`disabled`** — po reinstalacji przywraca poprzedni stan wtyczki.
+- **Sprawdzanie wydań GitHub (`--check`)** — porównuje zainstalowaną wersję z najnowszym tagiem release z repozytorium `plugin.json` (również z prefiksami typu `chrome-devtools-mcp-v1.17.0`).
+
+### Opcje
+
+| Opcja | Opis |
+|---|---|
+| `--check`, `--dry-run` | Pokazuje zainstalowane wtyczki i porównuje wersje z GitHub bez zmian na dysku. |
+| `--plugin=<nazwy>` | Aktualizuje tylko wskazane wtyczki (rozdzielone przecinkami, można powtarzać). |
+| `--validate` | Uruchamia `agy plugin validate` po aktualizacji każdej wtyczki. |
+| `--json` | Zwraca wynik w formacie JSON. |
+| `--no-color` | Wyłącza kolory ANSI (respektuje `NO_COLOR`). |
+| `--help`, `-h` | Wyświetla pomoc. |
+
+### Przykłady uruchomienia
+
+```bash
+# Sprawdzenie zainstalowanych wtyczek i dostępnych wydań na GitHub
+node update-plugins.js --check
+
+# Aktualizacja wszystkich wtyczek
+node update-plugins.js
+
+# Aktualizacja wybranej wtyczki z walidacją
+node update-plugins.js --plugin=chrome-devtools-plugin --validate
+```
