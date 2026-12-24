@@ -8,45 +8,49 @@ Katalog zawiera skille agentowe (Agent Skills) zgodne ze standardem `SKILL.md`, 
 
 > **Windows only** — wymaga środowiska Node.js (v18+) oraz PowerShell.
 
-Skill do bezpiecznego audytu i usuwania przestarzałych wersji aplikacji, pozostałości po aktualizacjach/instalatorach oraz osieroconych katalogów z folderu domowego użytkownika (`~`).
+Zunifikowany skill i silnik CLI do bezpiecznego audytu oraz usuwania przestarzałych wersji aplikacji, pozostałości po aktualizacjach/instalatorach, cache Node.js/V8/npm, nieaktualnych wpisów `PATH` oraz znalezisk systemowych w `Program Files` / SDK.
 
 ### Struktura
 
-- **[`SKILL.md`](cleanup-obsolete-apps/SKILL.md)** — instrukcja workflow dla agenta AI (skanowanie dry-run, prezentacja tabeli wyników, obowiązkowe potwierdzenie użytkownika, bezpieczne przeniesienie do Kosza Windows oraz weryfikacja po czyszczeniu).
-- **[`scripts/scan-obsolete-apps.mjs`](cleanup-obsolete-apps/scripts/scan-obsolete-apps.mjs)** — samodzielny skrypt Node.js (zero zewnętrznych zależności npm) wykonujący skanowanie i usuwanie.
+- **[`SKILL.md`](cleanup-obsolete-apps/SKILL.md)** — instrukcja workflow dla agenta AI (skanowanie dry-run, prezentacja tabeli wyników, obowiązkowe potwierdzenie użytkownika, przeniesienie do Kosza Windows oraz weryfikacja).
+- **[`scripts/scan-obsolete-apps.mjs`](cleanup-obsolete-apps/scripts/scan-obsolete-apps.mjs)** — jedyny, samodzielny skrypt ESM Node.js (zero zewnętrznych zależności npm) używany zarówno przez skilla, jak i przez wrapper [`cleanup/cleanup-apps-and-caches.mjs`](../cleanup/cleanup-apps-and-caches.mjs).
 
-### Zasada działania i kategoryzacja
+### Zakres działania i flagi
 
-1. **Indeksowanie systemu:**
-   - Odczytuje listę zainstalowanych aplikacji z rejestru Windows (`HKCU`, `HKLM`, `WOW6432Node` — klucze `Uninstall`).
-   - Pobiera ścieżki aktualnie uruchomionych procesów, aby nigdy nie naruszyć aktywnych programów.
-2. **Skanowanie katalogów:**
-   - Przeszukuje `~`, `~/AppData/Local`, `~/AppData/Local/Programs` oraz `~/AppData/Roaming`.
-   - Automatycznie pomija symlinki/junctions NTFS oraz chronione katalogi systemowe i dane użytkownika (np. `Desktop`, `Documents`, `.ssh`, `.gemini`, `.claude`, `.vscode`, `Microsoft`, `Windows`).
-3. **Kategoryzacja znalezisk według poziomu pewności:**
-   - **High (`obsolete-version`, `upgrade-leftover`)** — starsze podkatalogi wersjonowane (`app-<wersja>`) przy obecności nowszego wydania oraz pozostałości aktualizacji (`.old`, `.bak`, `staging`, `SquirrelTemp`, `temp_update`, `installer-cache`).
-   - **Medium (`orphaned-program`)** — katalogi w `AppData/Local/Programs` bez dopasowanej zainstalowanej aplikacji ani aktywnego procesu.
-   - **Low (`orphaned-data`)** — niedopasowane katalogi w `AppData/Local`, `AppData/Roaming` lub `~` (mogą należeć do narzędzi CLI lub aplikacji portable — wymagają ostrożnej weryfikacji).
+1. **Skanowanie katalogu domowego (domyślne, dry-run):**
+   - Indeksuje rejestr Windows (`HKCU`, `HKLM`, `WOW6432Node` — `Uninstall`) oraz uruchomione procesy.
+   - Przeszukuje `~`, `~/AppData/Local`, `~/AppData/Local/Programs` oraz `~/AppData/Roaming` (pomija symlinki/junctions NTFS i chronione katalogi).
+   - Wykrywa starsze wersje SemVer (z obsługą prerelease), pozostałości aktualizacji (`.old`, `.bak`, `staging`, `SquirrelTemp`, `temp_update`, `installer-cache` oraz katalogi `Nazwa.<uuid>`).
+   - Kategorie pewności: **High** (`obsolete-version`, `upgrade-leftover`, `cache`), **Medium** (`orphaned-program`, `cache` dla npm), **Low** (`orphaned-data` — emitowane wyłącznie z `--include-low`).
+2. **Rozszerzone moduły:**
+   - `--include-caches` — skanuje wydania narzędzi deweloperskich (`.archon`, `.cua-driver`, `copilot`, `claude-code`, `vite-plus`) oraz cache `node-gyp`, `node-compile-cache`, `v8-compile-cache`, `npm-cache`.
+   - `--audit-path` — wykrywa brakujące i zduplikowane wpisy `PATH` (Machine + User) oraz zduplikowane binarki CLI (`node`, `npm`, `pnpm`, `python`, `uv`, `choco`, `rg`, `ffmpeg` itd.) wraz z wersjami.
+   - `--audit-system` — skanowanie tylko do odczytu `Program Files` / `Program Files (x86)` (puste katalogi, foldery `<nazwa>.<uuid>`, stare katalogi `CUDA\v*`) oraz przestarzałe równoległe instalacje `.NET SDK`.
+   - `--all` — włącza `--include-caches`, `--audit-path` oraz `--audit-system`.
+   - `--emit-admin-script <plik.ps1>` — generuje gotowy skrypt PowerShell (`#Requires -RunAsAdministrator`) dla znalezisk systemowych.
 
 ### Bezpieczeństwo
 
 - Domyślnie skrypt działa wyłącznie w trybie odczytu (**dry-run**).
-- Tryb usuwania (`--remove --paths-file <plik.json>`) domyślnie przenosi wskazane ścieżki do **Kosza Windows** (możliwość przywrócenia).
-- Trwałe usunięcie następuje wyłącznie po jawnym podaniu flagi `--permanent`.
-- Skrypt blokuje usuwanie chronionych katalogów, ścieżek spoza folderu domowego oraz folderów używanych przez uruchomione procesy.
+- Tryb usuwania (`--remove --paths-file <plik.json>`) przenosi wskazane ścieżki z katalogu domowego do **Kosza Windows**.
+- Trwałe usunięcie następuje wyłącznie po podaniu `--permanent`.
+- Skrypt blokuje usuwanie chronionych katalogów, ścieżek spoza katalogu domowego oraz folderów używanych przez uruchomione procesy.
 
 ### Użycie
 
 ```powershell
-# 1. Skanowanie w trybie podglądu (dry-run)
+# 1. Podstawowy audyt (dry-run)
 node skills/cleanup-obsolete-apps/scripts/scan-obsolete-apps.mjs
 
-# 2. Skanowanie z wyjściem JSON (opcjonalnie --home <ścieżka>)
-node skills/cleanup-obsolete-apps/scripts/scan-obsolete-apps.mjs --json
+# 2. Pełny audyt (cache + PATH + duplikaty CLI + system)
+node skills/cleanup-obsolete-apps/scripts/scan-obsolete-apps.mjs --all
 
-# 3. Przeniesienie zatwierdzonych ścieżek (z pliku JSON) do Kosza Windows
+# 3. Wyjście JSON (opcjonalnie --home <ścieżka>, --include-low)
+node skills/cleanup-obsolete-apps/scripts/scan-obsolete-apps.mjs --all --json
+
+# 4. Wygenerowanie skryptu Admin dla znalezisk systemowych
+node skills/cleanup-obsolete-apps/scripts/scan-obsolete-apps.mjs --audit-system --emit-admin-script "$env:USERPROFILE\Desktop\cleanup-admin.ps1"
+
+# 5. Przeniesienie zatwierdzonych ścieżek do Kosza Windows (+ opcjonalnie --prune-pnpm / --permanent)
 node skills/cleanup-obsolete-apps/scripts/scan-obsolete-apps.mjs --remove --paths-file approved-paths.json
-
-# 4. Trwałe usunięcie zatwierdzonych ścieżek (z pominięciem Kosza)
-node skills/cleanup-obsolete-apps/scripts/scan-obsolete-apps.mjs --remove --permanent --paths-file approved-paths.json
 ```
