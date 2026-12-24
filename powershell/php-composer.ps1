@@ -8,6 +8,7 @@
         [string]$PhpThreadSafety = "",
         [string]$PhpInstallDir = "",
         [string]$ComposerInstallDir = "",
+        [int]$PromptTimeoutSeconds = 5,
         [switch]$NonInteractive,
         [switch]$Embedded
     )
@@ -15,6 +16,38 @@
     if (-not $Embedded) {
         $oldOutputEncoding = [Console]::OutputEncoding
         [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    }
+
+    function Read-HostWithTimeout {
+        param(
+            [Parameter(Mandatory)][string]$Prompt,
+            [int]$TimeoutSeconds = 5
+        )
+        if ($TimeoutSeconds -le 0 -or [Console]::IsInputRedirected) {
+            return (Read-Host $Prompt)
+        }
+        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        $lastRemaining = -1
+        while ([DateTime]::UtcNow -lt $deadline) {
+            $remaining = [int][Math]::Ceiling(($deadline - [DateTime]::UtcNow).TotalSeconds)
+            if ($remaining -ne $lastRemaining) {
+                $lastRemaining = $remaining
+                Write-Host -NoNewline "`r$Prompt (auto-proceed in ${remaining}s): "
+            }
+            if ([Console]::KeyAvailable) {
+                $key = [Console]::ReadKey($true)
+                if ($key.Key -eq [ConsoleKey]::Enter -or $key.Key -eq [ConsoleKey]::Spacebar) {
+                    Write-Host ""
+                    return ""
+                }
+                Write-Host -NoNewline $key.KeyChar
+                $rest = [Console]::ReadLine()
+                return ($key.KeyChar + $rest)
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        Write-Host "`r$Prompt (auto-proceeded after ${TimeoutSeconds}s)      "
+        return ""
     }
 
     function Write-PhpSectionHeader {
@@ -203,7 +236,7 @@
         Write-Host "  [0] Skip PHP" -ForegroundColor DarkGray
 
         while ($true) {
-            $choice = (Read-Host "Select PHP version to install/update [Enter = $($defaultEntry.Branch)]").Trim()
+            $choice = (Read-HostWithTimeout -Prompt "Select PHP version to install/update [Enter = $($defaultEntry.Branch)]" -TimeoutSeconds $PromptTimeoutSeconds).Trim()
             if ([string]::IsNullOrEmpty($choice)) {
                 return $defaultEntry
             }
@@ -435,7 +468,7 @@ New-Item -ItemType Junction -Path '$escapedJunction' -Target '$escapedTarget' -F
         Write-Host "  [0] Skip Composer" -ForegroundColor DarkGray
 
         while ($true) {
-            $choice = (Read-Host "Select Composer version to install/update [Enter = $($defaultEntry.Channel)]").Trim()
+            $choice = (Read-HostWithTimeout -Prompt "Select Composer version to install/update [Enter = $($defaultEntry.Channel)]" -TimeoutSeconds $PromptTimeoutSeconds).Trim()
             if ([string]::IsNullOrEmpty($choice)) {
                 return $defaultEntry
             }
