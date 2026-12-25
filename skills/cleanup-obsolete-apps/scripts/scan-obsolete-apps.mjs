@@ -393,6 +393,10 @@ function scanDevToolReleases(homeDir, runningPaths, findings) {
     { name: "Copilot CLI Releases", root: path.join(localAppData, "copilot", "pkg", "win32-x64") },
     { name: "Claude Code Versions", root: path.join(roamingAppData, "Claude", "claude-code") },
     { name: "Vite Plus Versions", root: path.join(localAppData, "vite-plus", "data") },
+    { name: "Vite Plus Node Runtimes", root: path.join(localAppData, "vite-plus", "data", "js_runtime", "node") },
+    { name: "Vite Plus Bun Versions", root: path.join(localAppData, "vite-plus", "data", "package_manager", "bun") },
+    { name: "Vite Plus pnpm Versions", root: path.join(localAppData, "vite-plus", "data", "package_manager", "pnpm") },
+    { name: "Vite Plus Yarn Versions", root: path.join(localAppData, "vite-plus", "data", "package_manager", "yarn") },
   ];
 
   for (const kv of knownVersionRoots) {
@@ -951,7 +955,8 @@ function removePaths(pathsFile, homeDir, permanent, prunePnpm) {
     console.error("Error: --paths-file is required and must point to an existing JSON array file.");
     process.exit(1);
   }
-  const targets = JSON.parse(fs.readFileSync(pathsFile, "utf8"));
+  const rawJson = fs.readFileSync(pathsFile, "utf8").replace(/^\uFEFF/, "");
+  const targets = JSON.parse(rawJson);
   if (!Array.isArray(targets)) {
     console.error("Error: paths file must contain a JSON array of absolute paths.");
     process.exit(1);
