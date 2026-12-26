@@ -1,0 +1,46 @@
+{
+  "version": "1.0.0",
+  "name": "Cloudflare WordPress Cache Rules (Standalone)",
+  "description": "Standalone Cache Rules template for WordPress: anonymous HTML caching (respecting origin), static wp-content assets, and wp-admin/login bypass.",
+  "cache_rules": [
+    {
+      "description": "WP - Cache HTML (Anonymous)",
+      "enabled": true,
+      "action": "set_cache_settings",
+      "action_parameters": {
+        "browser_ttl": {
+          "mode": "respect_origin"
+        },
+        "cache": true,
+        "edge_ttl": {
+          "mode": "bypass_by_default"
+        }
+      },
+      "expression": "(http.request.method eq \"GET\" or http.request.method eq \"HEAD\") and not (http.request.uri.path contains \"/wp-admin/\") and not (http.request.uri.path contains \"wp-login.php\") and not (http.request.uri.path contains \"wp-cron.php\") and not (http.request.uri.path contains \"xmlrpc.php\") and not (http.request.uri.path contains \"/wp-json/\") and not (http.request.uri.path contains \"sitemap\") and not (http.request.uri.path contains \"/feed\") and not (http.request.uri.path contains \"/wp-content/\") and not (http.request.uri.path contains \"/wp-includes/\") and not (http.request.uri.query contains \"s=\") and not (http.request.uri.query contains \"preview=\") and not (http.request.uri.query contains \"nocache\") and not (http.request.uri.query contains \"customize_changeset_uuid\") and not (http.cookie contains \"wordpress_logged_in\") and not (http.cookie contains \"comment_author_\") and not (http.cookie contains \"wp-postpass_\") and not (http.cookie contains \"wordpress_no_cache\")"
+    },
+    {
+      "description": "WP - Cache wp-content Assets",
+      "enabled": true,
+      "action": "set_cache_settings",
+      "action_parameters": {
+        "browser_ttl": {
+          "mode": "respect_origin"
+        },
+        "cache": true,
+        "edge_ttl": {
+          "mode": "bypass_by_default"
+        }
+      },
+      "expression": "(http.request.uri.path contains \"/wp-content/\" and http.request.uri.path.extension in {\"jpg\" \"jpeg\" \"png\" \"webp\" \"avif\" \"gif\" \"svg\" \"ico\" \"css\" \"js\" \"woff\" \"woff2\" \"ttf\" \"eot\" \"pdf\" \"mp4\"})"
+    },
+    {
+      "description": "WP - Bypass WP-Admin & Login",
+      "enabled": true,
+      "action": "set_cache_settings",
+      "action_parameters": {
+        "cache": false
+      },
+      "expression": "(http.request.uri.path contains \"/wp-admin/\") or (http.request.uri.path contains \"wp-login.php\") or ((http.cookie contains \"wordpress_logged_in\") and not (http.request.uri.path contains \"/wp-content/\"))"
+    }
+  ]
+}

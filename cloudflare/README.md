@@ -5,6 +5,8 @@ This folder contains a universal configuration template and an automated importe
 ## Files
 
 * **[`./cloudflare-wordpress-template.json`](./cloudflare-wordpress-template.json)**: The reusable JSON template containing all universal WordPress rules and settings.
+* **[`./cloudflare-wp-cache-rules.json`](./cloudflare-wp-cache-rules.json)**: Standalone Cache Rules template (anonymous HTML caching, `wp-content` static assets, and `wp-admin`/login bypass while keeping `/wp-content/` cacheable for logged-in users).
+* **[`./cloudflare-wp-security-optimizations.json`](./cloudflare-wp-security-optimizations.json)**: Standalone security & TLS hardening template (`ssl: strict`, HSTS preload + `nosniff`, Bot Fight Mode, `remove_x-powered-by_header`).
 * **[`./apply-wp-settings.js`](./apply-wp-settings.js)**: A lightweight Node.js script (zero npm dependencies) that applies the template to any Cloudflare zone using the Cloudflare REST API.
 
 ---
@@ -71,7 +73,14 @@ Example with custom token:
 node apply-wp-settings.js --zone example.com --token your_cf_api_token_here
 ```
 
-### 4. Custom Template
+### 4. Custom Template (Standalone Profiles)
 ```bash
+# Apply only Cache Rules
+node apply-wp-settings.js --zone example.com --template ./cloudflare-wp-cache-rules.json
+
+# Apply only Security & TLS Optimizations
+node apply-wp-settings.js --zone example.com --template ./cloudflare-wp-security-optimizations.json
+
+# Any custom template
 node apply-wp-settings.js --zone example.com --template ./custom-template.json
 ```

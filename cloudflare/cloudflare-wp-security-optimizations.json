@@ -1,0 +1,37 @@
+{
+  "version": "1.0.0",
+  "name": "Cloudflare WordPress Security & TLS Optimizations (Standalone)",
+  "description": "Standalone security hardening template for WordPress: strict SSL, HSTS preload, Bot Fight Mode, security headers cleanup, and sane challenge defaults.",
+  "zone_settings": {
+    "ssl": "strict",
+    "always_use_https": "on",
+    "automatic_https_rewrites": "on",
+    "min_tls_version": "1.2",
+    "tls_1_3": "zrt",
+    "browser_check": "on",
+    "hotlink_protection": "off",
+    "security_level": "medium",
+    "challenge_ttl": 1800,
+    "security_header": {
+      "strict_transport_security": {
+        "enabled": true,
+        "max_age": 31536000,
+        "include_subdomains": true,
+        "preload": true,
+        "nosniff": true
+      }
+    }
+  },
+  "bot_management": {
+    "fight_mode": true,
+    "enable_js": true
+  },
+  "managed_headers": {
+    "managed_response_headers": [
+      {
+        "id": "remove_x-powered-by_header",
+        "enabled": true
+      }
+    ]
+  }
+}
