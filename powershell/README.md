@@ -14,7 +14,7 @@ Kompletne środowisko **PowerShell 7 + Oh My Posh** wraz ze skryptami aktualizac
 | `powershell.config.json` | Konfiguracja eksperymentalnych funkcji PowerShell 7 (`PSFeedbackProvider`, `PSCommandNotFoundSuggestion`) i `ExecutionPolicy` |
 | `update.ps1` | Funkcja `Get-UpdateTools` — instalacja i aktualizacja narzędzi dev (`uv`, `pnpm`, `bun`, `claude`, `agy`, `go`, globalne pakiety npm, deduplikacja `PATH`) |
 | `php-composer.ps1` | Funkcja `Update-PhpAndComposer` — interaktywna instalacja i aktualizacja PHP oraz Composera (używana też przez `update.ps1`) |
-| `update-plugins.js` | Sprawdzanie i aktualizacja wtyczek Antigravity (`agy` / IDE) bezpośrednio z GitHub na podstawie `plugin.json` (używana przez `update.ps1` w trybie `--check --json`) |
+| `update-plugins.js` | Sprawdzanie i aktualizacja wtyczek Antigravity (`agy` / IDE) bezpośrednio z GitHub na podstawie `plugin.json` (używana przez `update.ps1`) |
 
 ---
 
@@ -91,7 +91,7 @@ Skrypt definiuje funkcję `Get-UpdateTools`, która automatyzuje weryfikację, i
 2. **Agent Harnesses**:
    - `claude` (`@anthropic-ai/claude-code` → `claude update`)
    - `agy` (`agy update`)
-   - **Antigravity Plugins** — uruchamia `node update-plugins.js --check --json` (tylko sprawdzanie) i wyświetla porównanie `Marketplace: <ver> / Git: <ver>` lub `Installed: <ver> / Git: <ver>`
+   - **Antigravity Plugins** — sprawdza wtyczki przez `node update-plugins.js --check --json` (`Marketplace: <ver> / Git: <ver>` lub `Installed: <ver> / Git: <ver>`), a gdy są dostępne aktualizacje, automatycznie aktualizuje je z GitHub przez `node update-plugins.js --json`
 3. **Shell & Prompt (tylko sprawdzanie)** — informuje o aktualizacjach `oh-my-posh` i `pwsh` przez `winget` (MSIX / Store)
 4. **Równoległe pobieranie metadanych npm** (`ForEach-Object -Parallel` w PowerShell 7+), bezpieczne porównywanie wersji SemVer, znormalizowana deduplikacja `Path` oraz **tabela podsumowująca** na końcu
 

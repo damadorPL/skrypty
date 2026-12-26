@@ -631,7 +631,7 @@
         }
 
         # -----------------------------------------------------------------------
-        # Antigravity Plugins (update-plugins.js check)
+        # Antigravity Plugins (update-plugins.js check & auto-update)
         # -----------------------------------------------------------------------
         $pluginUpdater = Join-Path $PSScriptRoot "update-plugins.js"
         if ((Test-Path $pluginUpdater) -and (Get-Command node -ErrorAction SilentlyContinue)) {
@@ -656,14 +656,41 @@
                 }
 
                 if ($updatesAvailable.Count -gt 0) {
-                    Write-Host "Run: node $pluginUpdater (outside active agy/IDE sessions to update from GitHub)" -ForegroundColor Gray
-                    Add-SummaryEntry "Agent" "agy plugins" "$($pluginData.results.Count) checked" "$($updatesAvailable.Count) update(s)" "Update avail"
+                    Write-Host "🔄 Updating $($updatesAvailable.Count) Antigravity plugin(s) from GitHub..." -ForegroundColor Yellow
+                    Write-Progress -Activity "Updating Antigravity Plugins" -Status "Updating $($updatesAvailable.Count) plugin(s)..." -PercentComplete -1
+                    $updateJson = (node $pluginUpdater --json 2>$null | Out-String)
+                    Write-Progress -Activity "Updating Antigravity Plugins" -Completed
+
+                    $updateData = $updateJson | ConvertFrom-Json
+                    $updatedCount = 0
+                    $failedCount = 0
+                    foreach ($r in $updateData.results) {
+                        if ($r.status -eq "updated") {
+                            $updatedCount++
+                            Write-Host "✅ $($r.name) updated ($($r.beforeVersion) -> $($r.afterVersion))" -ForegroundColor Green
+                        } elseif ($r.status -eq "failed") {
+                            $failedCount++
+                            Write-Host "❌ $($r.name) failed: $($r.message)" -ForegroundColor Red
+                        } elseif ($r.status -eq "skipped") {
+                            Write-Host "↷  $($r.name) skipped: $($r.message)" -ForegroundColor Yellow
+                        }
+                    }
+
+                    if ($failedCount -gt 0) {
+                        $statusLabel = if ($updatedCount -gt 0) { "Partial" } else { "Error" }
+                        Add-SummaryEntry "Agent" "agy plugins" "$($pluginData.results.Count) checked" "$updatedCount updated, $failedCount failed" $statusLabel
+                    } elseif ($updatedCount -gt 0) {
+                        Add-SummaryEntry "Agent" "agy plugins" "$($pluginData.results.Count) checked" "$updatedCount updated" "Updated"
+                    } else {
+                        Add-SummaryEntry "Agent" "agy plugins" "$($pluginData.results.Count) checked" "up to date" "Up to date"
+                    }
                 } else {
                     Add-SummaryEntry "Agent" "agy plugins" "$($pluginData.results.Count) checked" "up to date" "Up to date"
                 }
             } catch {
                 Write-Progress -Activity "Checking Antigravity Plugins" -Completed
-                Write-Host "❌ Could not check Antigravity plugins: $($_.Exception.Message)" -ForegroundColor Red
+                Write-Progress -Activity "Updating Antigravity Plugins" -Completed
+                Write-Host "❌ Could not check/update Antigravity plugins: $($_.Exception.Message)" -ForegroundColor Red
                 Add-SummaryEntry "Agent" "agy plugins" "-" "-" "Error"
             }
         }
