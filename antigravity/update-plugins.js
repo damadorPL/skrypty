@@ -237,6 +237,11 @@ function getTargetId(plugin) {
   return plugin.source ? `${plugin.name}@${plugin.source}` : plugin.name;
 }
 
+function isMarketplaceSource(source) {
+  if (!source) return false;
+  return /official|marketplace/i.test(source);
+}
+
 function hasPluginManifest(dir) {
   const candidates = [
     path.join(dir, 'plugin.json'),
@@ -407,7 +412,11 @@ async function main() {
     const repoSlug = parseGitHubRepo(plugin.manifest?.repository);
     const beforeVer = plugin.version || plugin.manifest?.version || 'unknown';
     const stateLabel = plugin.enabled === null ? 'unknown' : (plugin.enabled ? 'enabled' : 'disabled');
-    const sourceLabel = repoSlug ? `github:${repoSlug}` : (isGit ? 'git' : 'local');
+    const sourceLabel = plugin.source
+      ? (isMarketplaceSource(plugin.source) ? `marketplace:${plugin.source}` : plugin.source)
+      : (isGit ? 'git' : 'local');
+    const isMarketplace = isMarketplaceSource(plugin.source);
+    const repoLabel = repoSlug ? `github:${repoSlug}` : sourceLabel;
 
     const releaseInfo = await fetchLatestGitHubRelease(repoSlug);
     const latestGh = releaseInfo ? releaseInfo.version : null;
@@ -425,6 +434,10 @@ async function main() {
       results.push({
         name: plugin.name,
         source: sourceLabel,
+        repoSource: repoLabel,
+        isMarketplace,
+        marketplaceVersion: isMarketplace ? beforeVer : null,
+        gitVersion: latestGh,
         enabled: plugin.enabled,
         version: beforeVer,
         latestGitHubRelease: latestGh,
@@ -435,12 +448,16 @@ async function main() {
         status
       });
 
-      const ghNote = latestGh
+      const localLabel = isMarketplace ? `Marketplace: ${C.cyan}${beforeVer}${C.reset}` : `Installed: ${C.cyan}${beforeVer}${C.reset}`;
+      const gitLabel = latestGh
+        ? `Git: ${status === 'update-available' ? C.yellow : C.green}${latestGh}${C.reset}`
+        : `Git: ${C.dim}n/a${C.reset}`;
+      const statusNote = latestGh
         ? (status === 'update-available'
-            ? `${C.yellow}update available: ${latestGh} (${releaseInfo.tagName})${C.reset}`
-            : `${C.green}repo release: ${latestGh}${C.reset}`)
-        : `${C.dim}no GitHub release tag${C.reset}`;
-      log(`• ${C.bold}${plugin.name}${C.reset} ${C.cyan}${beforeVer}${C.reset} ${C.dim}[${stateLabel}, ${sourceLabel}]${C.reset} — ${ghNote}`);
+            ? ` ${C.yellow}(update available: ${releaseInfo.tagName})${C.reset}`
+            : (status === 'up-to-date' ? ` ${C.green}(up-to-date)${C.reset}` : ` ${C.cyan}(ahead)${C.reset}`))
+        : '';
+      log(`• ${C.bold}${plugin.name}${C.reset} ${C.dim}[${stateLabel}, ${sourceLabel}]${C.reset} — ${localLabel} / ${gitLabel}${statusNote}`);
       continue;
     }
 
@@ -448,7 +465,7 @@ async function main() {
     if (cmp !== null && cmp >= 0) {
       results.push({
         name: plugin.name,
-        source: sourceLabel,
+        source: repoLabel,
         enabled: plugin.enabled,
         beforeVersion: beforeVer,
         afterVersion: beforeVer,
@@ -457,11 +474,11 @@ async function main() {
         status: 'up-to-date',
         message: 'Already at latest GitHub release'
       });
-      log(`• ${C.bold}${plugin.name}${C.reset} ${C.dim}(${beforeVer}, ${stateLabel}, ${sourceLabel})${C.reset} — ${C.green}✔ up-to-date${C.reset}`);
+      log(`• ${C.bold}${plugin.name}${C.reset} ${C.dim}(${beforeVer}, ${stateLabel}, ${repoLabel})${C.reset} — ${C.green}✔ up-to-date${C.reset}`);
       continue;
     }
 
-    log(`→ Updating ${C.bold}${plugin.name}${C.reset} ${C.dim}(${beforeVer}${latestGh ? ` → ${latestGh}` : ''}, ${stateLabel}, ${sourceLabel})${C.reset}...`);
+    log(`→ Updating ${C.bold}${plugin.name}${C.reset} ${C.dim}(${beforeVer}${latestGh ? ` → ${latestGh}` : ''}, ${stateLabel}, ${repoLabel})${C.reset}...`);
 
     let outcome;
     if (isGit) {
