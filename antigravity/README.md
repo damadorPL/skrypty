@@ -127,20 +127,21 @@ node statusline.js --test --ascii
 
 > **Cross-platform (Windows / macOS / Linux)** — wymaga środowiska Node.js (v18+).
 
-Skrypt aktualizujący zainstalowane wtyczki współdzielone przez **Google Antigravity CLI (`agy`)** oraz **Antigravity IDE** (`~/.gemini/config/plugins/`). Ponieważ `agy plugin` nie posiada wbudowanej komendy `update`, skrypt dynamicznie pobiera listę zainstalowanych wtyczek (`agy plugin list --json`) i aktualizuje je:
-- **Wtyczki z marketplace** (np. `antigravity-plugins-official`) — przez `agy plugin install <name>@<source>`.
-- **Lokalne wtyczki Git** — przez `git pull --ff-only`.
+Skrypt aktualizujący zainstalowane wtyczki współdzielone przez **Google Antigravity CLI (`agy`)** oraz **Antigravity IDE** (`~/.gemini/config/plugins/`). Ponieważ `agy plugin` nie posiada wbudowanej komendy `update`, skrypt dynamicznie pobiera listę zainstalowanych wtyczek (`agy plugin list --json`) i używa pola `repository` z pliku `plugin.json` każdej wtyczki:
+- **Sprawdzanie wersji (`--check`)** — wyświetla porównanie `Marketplace: <ver> / Git: <ver>` (lub `Installed: <ver> / Git: <ver>`) względem najnowszego tagu release na GitHub (również z prefiksami typu `chrome-devtools-mcp-v1.17.0`).
+- **Aktualizacja wyłącznie z GitHub (bez marketplace)** — pobiera i instaluje nową wersję tylko wtedy, gdy wydanie na GitHub jest nowsze niż zainstalowane.
+- **Lokalne wtyczki Git** — aktualizacja przez `git pull --ff-only`.
+- **Wtyczki bez `.git` (w tym zainstalowane z marketplace)** — płytki klon tagu release (`git clone --depth 1 --branch <tag>`) do katalogu tymczasowego i instalacja przez `agy plugin install <dir>`.
 - **Zachowanie stanu `enabled`/`disabled`** — po reinstalacji przywraca poprzedni stan wtyczki.
-- **Sprawdzanie wydań GitHub (`--check`)** — porównuje zainstalowaną wersję z najnowszym tagiem release z repozytorium `plugin.json` (również z prefiksami typu `chrome-devtools-mcp-v1.17.0`).
 
 ### Opcje
 
 | Opcja | Opis |
 |---|---|
-| `--check`, `--dry-run` | Pokazuje zainstalowane wtyczki i porównuje wersje z GitHub bez zmian na dysku. |
+| `--check`, `--dry-run` | Pokazuje zainstalowane wtyczki i porównuje `Marketplace`/`Installed` z wersją `Git` bez zmian na dysku. |
 | `--plugin=<nazwy>` | Aktualizuje tylko wskazane wtyczki (rozdzielone przecinkami, można powtarzać). |
 | `--validate` | Uruchamia `agy plugin validate` po aktualizacji każdej wtyczki. |
-| `--json` | Zwraca wynik w formacie JSON. |
+| `--json` | Zwraca wynik w formacie JSON (`isMarketplace`, `marketplaceVersion`, `gitVersion`, `repoSource`). |
 | `--no-color` | Wyłącza kolory ANSI (respektuje `NO_COLOR`). |
 | `--help`, `-h` | Wyświetla pomoc. |
 
