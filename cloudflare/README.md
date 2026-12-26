@@ -39,7 +39,7 @@ This folder contains a universal configuration template and an automated importe
 ### 5. Custom WAF Rules (`http_request_firewall_custom`)
 1. **Block `/xmlrpc.php`:** Hard block against XML-RPC multicall brute-force and DDoS.
 2. **Block `/wp-cron.php` over HTTP:** Prevents public HTTP requests from spawning cron processes.
-3. **Managed challenge on `wp-login.php` & `/wp-admin/`:** Issues a Managed Challenge to logins and admin dashboard, excluding `admin-ajax.php` and `admin-post.php`.
+3. **Managed challenge on `wp-login.php` & unauthenticated `/wp-admin/`:** Issues a Managed Challenge to logins and unauthenticated admin dashboard requests, excluding `admin-ajax.php`, `admin-post.php`, and requests with the `wordpress_logged_in_` cookie.
 4. **Block sensitive file types:** Blocks `.sql`, `.bak`, `.log`, `.env`, `.old`, `.tar`, except inside `/wp-content/uploads/`.
 5. **Block `.php` files outside WordPress entry points + empty UA:** Restricts execution to core entry points (`index.php`, `wp-login.php`, `wp-admin`, etc.) and blocks direct requests to plugin PHP files, `wp-config.php`, and clients with an empty User-Agent header.
 

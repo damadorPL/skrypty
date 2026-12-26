@@ -1,5 +1,5 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "name": "Cloudflare Universal WordPress Settings Template",
   "description": "Universal Cloudflare configuration template optimized for WordPress websites (compatible with Free and Paid plans)",
   "zone_settings": {
@@ -75,10 +75,10 @@
       "expression": "(http.request.uri.path eq \"/wp-cron.php\") or (http.request.uri.path contains \"/wp-cron.php\")"
     },
     {
-      "description": "3. Managed challenge on wp-login.php and /wp-admin/, except admin-ajax.php and admin-post.php",
+      "description": "3. Managed challenge on wp-login.php and unauthenticated /wp-admin/, except admin-ajax.php and admin-post.php",
       "enabled": true,
       "action": "managed_challenge",
-      "expression": "((http.request.uri.path contains \"/wp-admin/\") or (http.request.uri.path contains \"/wp-login.php\")) and not (http.request.uri.path contains \"/wp-admin/admin-ajax.php\") and not (http.request.uri.path contains \"/wp-admin/admin-post.php\")"
+      "expression": "(http.request.uri.path contains \"/wp-login.php\") or ((http.request.uri.path contains \"/wp-admin/\") and not (http.request.uri.path contains \"/wp-admin/admin-ajax.php\") and not (http.request.uri.path contains \"/wp-admin/admin-post.php\") and not (http.cookie contains \"wordpress_logged_in_\"))"
     },
     {
       "description": "4. Block sensitive file types (.sql, .bak, .log, .env, .old, .tar), except under /wp-content/uploads/",
