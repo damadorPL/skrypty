@@ -227,10 +227,7 @@
           "style": "plain"
         },
         {
-          "options": {
-            "root_icon": "\uf292 "
-          },
-          "template": " {{ .RootIcon }} ",
+          "template": " \uf0e7 ",
           "foreground": "p:red",
           "type": "root",
           "style": "plain"
