@@ -631,6 +631,44 @@
         }
 
         # -----------------------------------------------------------------------
+        # Antigravity Plugins (update-plugins.js check)
+        # -----------------------------------------------------------------------
+        $pluginUpdater = Join-Path $PSScriptRoot "update-plugins.js"
+        if ((Test-Path $pluginUpdater) -and (Get-Command node -ErrorAction SilentlyContinue)) {
+            Write-SectionHeader "Antigravity Plugins"
+            try {
+                Write-Progress -Activity "Checking Antigravity Plugins" -Status "Checking Marketplace / Git versions..." -PercentComplete -1
+                $pluginJson = (node $pluginUpdater --check --json 2>$null | Out-String)
+                Write-Progress -Activity "Checking Antigravity Plugins" -Completed
+
+                $pluginData = $pluginJson | ConvertFrom-Json
+                $updatesAvailable = @()
+                foreach ($p in $pluginData.results) {
+                    $state = if ($p.enabled -eq $true) { "enabled" } elseif ($p.enabled -eq $false) { "disabled" } else { "unknown" }
+                    $localText = if ($p.isMarketplace) { "Marketplace: $($p.version)" } else { "Installed: $($p.version)" }
+                    $gitText = if ($p.gitVersion) { "Git: $($p.gitVersion)" } else { "Git: n/a" }
+                    if ($p.status -eq "update-available") {
+                        $updatesAvailable += $p
+                        Write-Host "⚠️  $($p.name) [$state] — $localText / $gitText (update available)" -ForegroundColor Yellow
+                    } else {
+                        Write-Host "✅ $($p.name) [$state] — $localText / $gitText" -ForegroundColor Green
+                    }
+                }
+
+                if ($updatesAvailable.Count -gt 0) {
+                    Write-Host "Run: node $pluginUpdater (outside active agy/IDE sessions to update from GitHub)" -ForegroundColor Gray
+                    Add-SummaryEntry "Agent" "agy plugins" "$($pluginData.results.Count) checked" "$($updatesAvailable.Count) update(s)" "Update avail"
+                } else {
+                    Add-SummaryEntry "Agent" "agy plugins" "$($pluginData.results.Count) checked" "up to date" "Up to date"
+                }
+            } catch {
+                Write-Progress -Activity "Checking Antigravity Plugins" -Completed
+                Write-Host "❌ Could not check Antigravity plugins: $($_.Exception.Message)" -ForegroundColor Red
+                Add-SummaryEntry "Agent" "agy plugins" "-" "-" "Error"
+            }
+        }
+
+        # -----------------------------------------------------------------------
         # Cua Driver (cua-driver)
         # -----------------------------------------------------------------------
         if (Get-Command cua-driver -ErrorAction SilentlyContinue) {
