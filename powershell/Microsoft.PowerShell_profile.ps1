@@ -42,9 +42,13 @@ if ($Host.Name -match 'ConsoleHost|Visual Studio Code Host' -and -not [Console]:
 
     $needsRegen = $true
     if (Test-Path $cacheFile) {
-        $firstLine = [System.IO.File]::ReadLines($cacheFile) | Select-Object -First 1
-        if ($firstLine -eq $expectedHeader) {
-            $needsRegen = $false
+        try {
+            $firstLine = [System.IO.File]::ReadLines($cacheFile) | Select-Object -First 1
+            if ($firstLine -eq $expectedHeader) {
+                $needsRegen = $false
+            }
+        } catch {
+            # Ignore transient read locks from concurrent shell startups
         }
     }
 
@@ -55,11 +59,20 @@ if ($Host.Name -match 'ConsoleHost|Visual Studio Code Host' -and -not [Console]:
         } else {
             oh-my-posh init pwsh --print
         }
-        @($expectedHeader) + $initScript | Out-File $cacheFile -Encoding utf8
-    }
-
-    # Load the cached configuration
-    if (Test-Path $cacheFile) {
+        $tmpCacheFile = "$cacheFile.$PID.tmp"
+        try {
+            @($expectedHeader) + $initScript | Out-File -LiteralPath $tmpCacheFile -Encoding utf8
+            Move-Item -LiteralPath $tmpCacheFile -Destination $cacheFile -Force
+        } catch {
+            # Another concurrent pwsh process may own/lock the cache file; ignore and run from memory
+        } finally {
+            if (Test-Path $tmpCacheFile) {
+                Remove-Item -LiteralPath $tmpCacheFile -Force -ErrorAction SilentlyContinue
+            }
+        }
+        Invoke-Expression ($initScript -join "`n")
+    } else {
+        # Load the cached configuration
         . $cacheFile
     }
 
