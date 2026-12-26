@@ -10,70 +10,77 @@ if ($Host.Name -match 'ConsoleHost|Visual Studio Code Host' -and -not [Console]:
         $env:POSH_THEMES_PATH = "$env:LOCALAPPDATA\Programs\oh-my-posh\themes"
     }
     $configFile = Join-Path $env:POSH_THEMES_PATH "damador_shell.omp.json"
-    if (-not (Test-Path $configFile)) {
-        $configFile = Join-Path $env:POSH_THEMES_PATH "jandedobbeleer.omp.json"
+    if (-not (Test-Path -LiteralPath $configFile)) {
+        $localTheme = Join-Path $env:LOCALAPPDATA "Programs\oh-my-posh\themes\damador_shell.omp.json"
+        if (Test-Path -LiteralPath $localTheme) {
+            $configFile = $localTheme
+        } else {
+            $configFile = Join-Path $env:POSH_THEMES_PATH "jandedobbeleer.omp.json"
+        }
     }
     $cacheFile = Join-Path $env:TEMP "oh-my-posh-cache.ps1"
 
-    # Detect Oh My Posh updates reliably on MSIX (WindowsApps alias LastWriteTime stays stale)
-    $ompStamp = ''
-    $pkgKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey(
-        'Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages'
-    )
-    if ($pkgKey) {
-        try {
-            $ompStamp = $pkgKey.GetSubKeyNames() |
-                Where-Object { $_ -like 'ohmyposh.cli_*' } |
-                Select-Object -First 1
-        } finally {
-            $pkgKey.Dispose()
-        }
-    }
-    if (-not $ompStamp) {
-        $ompExe = (Get-Command oh-my-posh -ErrorAction SilentlyContinue).Source
-        $ompStamp = if ($ompExe -and (Test-Path $ompExe)) {
-            (Get-Item $ompExe).LastWriteTimeUtc.Ticks.ToString()
-        } else {
-            'unknown'
-        }
-    }
-    $configStamp = if (Test-Path $configFile) { (Get-Item $configFile).LastWriteTimeUtc.Ticks.ToString() } else { 'none' }
-    $expectedHeader = "# omp-cache: $ompStamp|$configStamp"
-
-    $needsRegen = $true
-    if (Test-Path $cacheFile) {
-        try {
-            $firstLine = [System.IO.File]::ReadLines($cacheFile) | Select-Object -First 1
-            if ($firstLine -eq $expectedHeader) {
-                $needsRegen = $false
-            }
-        } catch {
-            # Ignore transient read locks from concurrent shell startups
-        }
-    }
-
-    if ($needsRegen) {
-        # Generate the init script cached file using --print
-        $initScript = if (Test-Path $configFile) {
-            oh-my-posh init pwsh --config $configFile --print
-        } else {
-            oh-my-posh init pwsh --print
-        }
-        $tmpCacheFile = "$cacheFile.$PID.tmp"
-        try {
-            @($expectedHeader) + $initScript | Out-File -LiteralPath $tmpCacheFile -Encoding utf8
-            Move-Item -LiteralPath $tmpCacheFile -Destination $cacheFile -Force
-        } catch {
-            # Another concurrent pwsh process may own/lock the cache file; ignore and run from memory
-        } finally {
-            if (Test-Path $tmpCacheFile) {
-                Remove-Item -LiteralPath $tmpCacheFile -Force -ErrorAction SilentlyContinue
+    $ompExe = (Get-Command oh-my-posh -ErrorAction SilentlyContinue).Source
+    if ($ompExe) {
+        # Detect Oh My Posh updates reliably on MSIX (WindowsApps alias LastWriteTime stays stale)
+        $ompStamp = ''
+        if ($ompExe -match '\\WindowsApps\\') {
+            $pkgKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey(
+                'Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages'
+            )
+            if ($pkgKey) {
+                try {
+                    $ompStamp = ($pkgKey.GetSubKeyNames() |
+                        Where-Object { $_ -like 'ohmyposh.cli_*' } |
+                        Sort-Object) -join ','
+                } finally {
+                    $pkgKey.Dispose()
+                }
             }
         }
-        Invoke-Expression ($initScript -join "`n")
-    } else {
-        # Load the cached configuration
-        . $cacheFile
+        if (-not $ompStamp -and (Test-Path -LiteralPath $ompExe)) {
+            $ompStamp = (Get-Item -LiteralPath $ompExe).LastWriteTimeUtc.Ticks.ToString()
+        }
+        if (-not $ompStamp) { $ompStamp = 'unknown' }
+
+        $configStamp = if (Test-Path -LiteralPath $configFile) { (Get-Item -LiteralPath $configFile).LastWriteTimeUtc.Ticks.ToString() } else { 'none' }
+        $expectedHeader = "# omp-cache: $ompStamp|$configStamp"
+
+        $needsRegen = $true
+        if (Test-Path -LiteralPath $cacheFile) {
+            try {
+                $firstLine = [System.IO.File]::ReadLines($cacheFile) | Select-Object -First 1
+                if ($firstLine -eq $expectedHeader) {
+                    $needsRegen = $false
+                }
+            } catch {
+                # Ignore transient read locks from concurrent shell startups
+            }
+        }
+
+        if ($needsRegen) {
+            $initScript = if (Test-Path -LiteralPath $configFile) {
+                oh-my-posh init pwsh --config $configFile --print
+            } else {
+                oh-my-posh init pwsh --print
+            }
+            if ($LASTEXITCODE -eq 0 -and $initScript) {
+                $tmpCacheFile = "$cacheFile.$PID.tmp"
+                try {
+                    @($expectedHeader) + $initScript | Out-File -LiteralPath $tmpCacheFile -Encoding utf8
+                    Move-Item -LiteralPath $tmpCacheFile -Destination $cacheFile -Force
+                } catch {
+                    # Another concurrent pwsh process may own/lock the cache file; ignore and run from memory
+                } finally {
+                    if (Test-Path -LiteralPath $tmpCacheFile) {
+                        Remove-Item -LiteralPath $tmpCacheFile -Force -ErrorAction SilentlyContinue
+                    }
+                }
+                Invoke-Expression ($initScript -join "`n")
+            }
+        } else {
+            . $cacheFile
+        }
     }
 
     # ---------------------------------------------------------------------------
@@ -100,9 +107,9 @@ if ($Host.Name -match 'ConsoleHost|Visual Studio Code Host' -and -not [Console]:
         $script:_ignoredHistoryPattern = 'shellIntegration\.ps1'
 
         $script:_savedHistorySet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-        $historySavePath = (Get-PSReadLineOption).HistorySavePath
-        if ($historySavePath -and (Test-Path -LiteralPath $historySavePath)) {
-            foreach ($histLine in [System.IO.File]::ReadLines($historySavePath)) {
+        $script:_historySavePath = (Get-PSReadLineOption).HistorySavePath
+        if ($script:_historySavePath -and (Test-Path -LiteralPath $script:_historySavePath)) {
+            foreach ($histLine in [System.IO.File]::ReadLines($script:_historySavePath)) {
                 $t = $histLine.Trim()
                 if ($t) { [void]$script:_savedHistorySet.Add($t) }
             }
@@ -116,8 +123,10 @@ if ($Host.Name -match 'ConsoleHost|Visual Studio Code Host' -and -not [Console]:
                 return 'SkipAdding'
             }
 
-            # Ignore trivial noise commands and IDE shell integration injections
-            if ($script:_ignoredHistoryCommands.Contains($line.Trim()) -or $line -match $script:_ignoredHistoryPattern) {
+            # Ignore trivial noise commands, IDE shell integration injections, and sensitive values
+            if ($script:_ignoredHistoryCommands.Contains($line.Trim()) -or
+                $line -match $script:_ignoredHistoryPattern -or
+                $line -match $script:_sensitiveHistoryPattern) {
                 return 'SkipAdding'
             }
 
@@ -134,8 +143,8 @@ if ($Host.Name -match 'ConsoleHost|Visual Studio Code Host' -and -not [Console]:
             foreach ($cmd in $commandAsts) {
                 $cmdName = $cmd.GetCommandName()
                 if ($cmdName) {
-                    if ($cmdName -match '[/\\]' -or (Test-Path $cmdName -ErrorAction SilentlyContinue)) {
-                        if (-not (Test-Path $cmdName -ErrorAction SilentlyContinue)) {
+                    if ($cmdName -match '[/\\]') {
+                        if (-not (Test-Path -LiteralPath $cmdName -ErrorAction SilentlyContinue)) {
                             return 'SkipAdding'
                         }
                     } elseif (-not (Get-Command -Name $cmdName -ErrorAction SilentlyContinue)) {
@@ -153,12 +162,21 @@ if ($Host.Name -match 'ConsoleHost|Visual Studio Code Host' -and -not [Console]:
         $script:_originalPrompt = if (Test-Path Function:\prompt) { $function:prompt } else { $null }
 
         function prompt {
-            # Capture $? first, and invoke Oh My Posh before any cmdlet alters $?
-            $lastSuccess = $?
-            $promptOutput = if ($script:_originalPrompt) {
-                & $script:_originalPrompt
+            # Branch on $? before any variable assignment clobbers it, and invoke Oh My Posh first
+            if ($?) {
+                $promptOutput = if ($script:_originalPrompt) {
+                    & $script:_originalPrompt
+                } else {
+                    "PS $($executionContext.SessionState.Path.CurrentLocation)$('>' * ($nestedPromptLevel + 1)) "
+                }
+                $lastSuccess = $true
             } else {
-                "PS $($executionContext.SessionState.Path.CurrentLocation)$('>' * ($nestedPromptLevel + 1)) "
+                $promptOutput = if ($script:_originalPrompt) {
+                    & $script:_originalPrompt
+                } else {
+                    "PS $($executionContext.SessionState.Path.CurrentLocation)$('>' * ($nestedPromptLevel + 1)) "
+                }
+                $lastSuccess = $false
             }
 
             $lastCmd = Get-History -Count 1
@@ -174,11 +192,10 @@ if ($Host.Name -match 'ConsoleHost|Visual Studio Code Host' -and -not [Console]:
                               $rawLine -match $script:_sensitiveHistoryPattern
 
                 if (-not $shouldSkip -and $trimmed -ne $script:_lastSavedLine) {
-                    $encoded = $trimmed -replace "\r?\n", "```n"
-                    if (-not $script:_savedHistorySet.Contains($encoded)) {
-                        $historyPath = (Get-PSReadLineOption).HistorySavePath
+                    $encoded = $trimmed -replace "\r?\n", '`n'
+                    if (-not $script:_savedHistorySet.Contains($encoded) -and $script:_historySavePath) {
                         try {
-                            Add-Content -Path $historyPath -Value $encoded -Encoding UTF8 -ErrorAction Stop
+                            Add-Content -LiteralPath $script:_historySavePath -Value $encoded -Encoding UTF8 -ErrorAction Stop
                             $script:_lastSavedLine = $trimmed
                             [void]$script:_savedHistorySet.Add($encoded)
                         } catch {
@@ -205,39 +222,50 @@ $ExecutionContext.InvokeCommand.CommandNotFoundAction = {
     # Unregister this handler to avoid recursion
     $ExecutionContext.InvokeCommand.CommandNotFoundAction = $null
     Import-Module -Name Microsoft.WinGet.CommandNotFound -ErrorAction SilentlyContinue
+    $newHandler = $ExecutionContext.InvokeCommand.CommandNotFoundAction
+    if ($newHandler) {
+        & $newHandler $commandName $commandLookupEventArgs
+    }
 }
 
 # ---------------------------------------------------------------------------
 # Helper Functions
 # ---------------------------------------------------------------------------
 function va {
-    if (Test-Path '.\.venv\Scripts\activate.ps1') {
-        & '.\.venv\Scripts\activate.ps1'
-    } elseif (Test-Path '.\.venv\Scripts\activate') {
-        & '.\.venv\Scripts\activate'
+    if (Test-Path -LiteralPath '.\.venv\Scripts\activate.ps1') {
+        . '.\.venv\Scripts\activate.ps1'
     } else {
         Write-Warning "No .venv found in $(Get-Location). Run 'vc' to create one."
     }
 }
 
 function vc {
+    if (Test-Path -LiteralPath '.\.venv') {
+        Write-Warning ".venv already exists in $(Get-Location)."
+        return
+    }
+    if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
+        Write-Warning "python not found in PATH."
+        return
+    }
     python -m venv .venv
 }
 
 function pipup {
-    $freeze = if (Get-Command uv -ErrorAction SilentlyContinue) {
-        uv pip freeze
-    } else {
-        pip freeze
+    $useUv = [bool](Get-Command uv -ErrorAction SilentlyContinue)
+    $freeze = if ($useUv) { uv pip freeze } else { pip freeze }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "Failed to list installed packages."
+        return
     }
 
     $packages = $freeze |
         Where-Object { $_ -and $_ -notmatch '^(?:-e\s|#)' -and $_ -notmatch '\s@\s' } |
-        ForEach-Object { ($_ -split '==', 2)[0].Trim() } |
+        ForEach-Object { ($_ -split '===|==', 2)[0].Trim() } |
         Where-Object { $_ }
 
     if ($packages) {
-        if (Get-Command uv -ErrorAction SilentlyContinue) {
+        if ($useUv) {
             uv pip install --upgrade $packages
         } else {
             pip install --upgrade $packages

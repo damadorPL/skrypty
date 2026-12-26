@@ -9,17 +9,14 @@
     "orchid": "#ee79d1",
     "cyan": "#00c7fc",
     "mint": "#A9FFB4",
-    "red": "#ef5350",
-    "cream": "#FEF5ED"
+    "red": "#ef5350"
   },
   "transient_prompt": {
     "template": "\ue285 ",
-    "foreground": "p:cream",
+    "foreground": "p:mint",
     "foreground_templates": [
-      "{{ if gt .Code 0 }}p:red{{ end }}",
-      "{{ if eq .Code 0 }}p:mint{{ end }}"
-    ],
-    "background": "transparent"
+      "{{ if gt .Code 0 }}p:red{{ end }}"
+    ]
   },
   "upgrade": {
     "auto": false,
@@ -37,13 +34,10 @@
         "dc"
       ],
       "placeholder": " ... ",
-      "options": {
-        "display_mode": "files"
-      },
       "template": " \uf308 {{ .Context }} ",
       "foreground": "#2496ED",
       "type": "docker",
-      "style": "diamond"
+      "style": "plain"
     },
     {
       "tips": [
@@ -51,11 +45,15 @@
         "k",
         "helm"
       ],
+      "cache": {
+        "duration": "5m",
+        "strategy": "session"
+      },
       "placeholder": " ... ",
       "template": " \u2388 {{ .Context }}{{ if .Namespace }} :: {{ .Namespace }}{{ end }} ",
       "foreground": "#60A5FA",
       "type": "kubectl",
-      "style": "diamond"
+      "style": "plain"
     }
   ],
   "blocks": [
@@ -64,9 +62,6 @@
       "alignment": "left",
       "segments": [
         {
-          "options": {
-            "display_host": true
-          },
           "leading_diamond": "<p:hotpink> \ue200 </>",
           "template": "{{ .UserName }} <p:white>on</> {{ .HostName }}",
           "foreground": "p:peach",
@@ -80,7 +75,7 @@
           "template": " {{ .CurrentDate | date .Format }} ",
           "foreground": "p:lavender",
           "type": "time",
-          "style": "diamond"
+          "style": "plain"
         },
         {
           "placeholder": " ... ",
@@ -90,20 +85,15 @@
             "fetch_upstream_icon": true,
             "native_status": true
           },
-          "template": " {{ .UpstreamIcon }}{{ .HEAD }}{{if .BranchStatus }} {{ .BranchStatus }}{{ end }}{{ if .Working.Changed }} \uf044 {{ .Working.String }}{{ end }}{{ if and (.Working.Changed) (.Staging.Changed) }} |{{ end }}{{ if .Staging.Changed }} \uf046 {{ .Staging.String }}{{ end }}{{ if gt .StashCount 0 }} \ueb4b {{ .StashCount }}{{ end }} ",
+          "template": " {{ .UpstreamIcon }}{{ .HEAD }}{{ if .BranchStatus }} {{ .BranchStatus }}{{ end }}{{ if .Working.Changed }} \uf044 {{ .Working.String }}{{ end }}{{ if and (.Working.Changed) (.Staging.Changed) }} |{{ end }}{{ if .Staging.Changed }} \uf046 {{ .Staging.String }}{{ end }}{{ if gt .StashCount 0 }} \ueb4b {{ .StashCount }}{{ end }} ",
           "foreground": "p:orchid",
           "type": "git",
-          "style": "diamond"
+          "style": "plain"
         },
         {
-          "cache": {
-            "duration": "30m",
-            "strategy": "folder"
-          },
           "options": {
             "display_mode": "environment",
             "fetch_virtual_env": true,
-            "home_enabled": true,
             "tooling": [
               "uv",
               "python"
@@ -112,7 +102,7 @@
           "template": " \ue73c {{ if .Error }}{{ .Error }}{{ else }}{{ if .Venv }}{{ .Venv }} {{ end }}{{ .Full }}{{ end }} ",
           "foreground": "#FFE873",
           "type": "python",
-          "style": "diamond"
+          "style": "plain"
         },
         {
           "cache": {
@@ -122,7 +112,7 @@
           "template": " \ue718 {{ .Full }} ",
           "foreground": "#8CC84B",
           "type": "node",
-          "style": "diamond"
+          "style": "plain"
         },
         {
           "cache": {
@@ -132,7 +122,7 @@
           "template": " \uf487 {{ .Full }} ",
           "foreground": "#F9AD00",
           "type": "pnpm",
-          "style": "diamond"
+          "style": "plain"
         },
         {
           "cache": {
@@ -142,7 +132,7 @@
           "template": " \ue76f {{ .Full }} ",
           "foreground": "#FBF0DF",
           "type": "bun",
-          "style": "diamond"
+          "style": "plain"
         },
         {
           "cache": {
@@ -157,7 +147,7 @@
           "template": " \ueb29 {{ .Full }} ",
           "foreground": "#CB3837",
           "type": "npm",
-          "style": "diamond"
+          "style": "plain"
         },
         {
           "cache": {
@@ -167,7 +157,7 @@
           "template": " \ue627 {{ .Full }} ",
           "foreground": "#7FD5EA",
           "type": "go",
-          "style": "diamond"
+          "style": "plain"
         },
         {
           "cache": {
@@ -177,7 +167,7 @@
           "template": " \ue7a8 {{ .Full }} ",
           "foreground": "#FFA07A",
           "type": "rust",
-          "style": "diamond"
+          "style": "plain"
         },
         {
           "cache": {
@@ -187,7 +177,7 @@
           "template": " \ue256 {{ .Full }} ",
           "foreground": "#FF8A65",
           "type": "java",
-          "style": "diamond"
+          "style": "plain"
         },
         {
           "cache": {
@@ -197,7 +187,7 @@
           "template": " \ue7b2 {{ .Full }} ",
           "foreground": "#A78BFA",
           "type": "dotnet",
-          "style": "diamond"
+          "style": "plain"
         },
         {
           "cache": {
@@ -207,7 +197,7 @@
           "template": " \ue608 {{ .Full }} ",
           "foreground": "#9DA9E8",
           "type": "php",
-          "style": "diamond"
+          "style": "plain"
         },
         {
           "cache": {
@@ -217,7 +207,7 @@
           "template": " \ue23e {{ .Full }} ",
           "foreground": "#F06292",
           "type": "ruby",
-          "style": "diamond"
+          "style": "plain"
         }
       ],
       "newline": true
@@ -234,21 +224,29 @@
           "template": " {{ .FormattedMs }} <p:white>\ue601</>",
           "foreground": "p:mint",
           "type": "executiontime",
-          "style": "diamond"
+          "style": "plain"
         },
         {
           "options": {
             "root_icon": "\uf292 "
           },
-          "template": " \uf0e7 ",
+          "template": " {{ .RootIcon }} ",
+          "foreground": "p:red",
           "type": "root",
-          "style": "diamond"
+          "style": "plain"
         },
         {
+          "cache": {
+            "duration": "10s",
+            "strategy": "session"
+          },
+          "options": {
+            "precision": 1
+          },
           "template": " <p:white>MEM:</> {{ round .PhysicalPercentUsed .Precision }}% ({{ round (div ((sub .PhysicalTotalMemory .PhysicalAvailableMemory)|float64) 1073741824.0) 1 }}/{{ round (div .PhysicalTotalMemory 1073741824.0) 1 }}GB)",
           "foreground": "p:mint",
           "type": "sysinfo",
-          "style": "diamond"
+          "style": "plain"
         }
       ]
     },

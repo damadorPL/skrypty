@@ -89,6 +89,9 @@ function runAgy(args) {
   let res = runCmd(bin, args);
   if (res.error && process.platform === 'win32' && bin === 'agy.exe') {
     res = runCmd('agy', args);
+    if (res.error) {
+      res = runCmd('agy.cmd', args, { shell: true });
+    }
   }
   return res;
 }
@@ -195,13 +198,24 @@ function parseGitHubRepo(repoField) {
 async function fetchLatestGitHubRelease(ownerRepo) {
   if (!ownerRepo || typeof fetch !== 'function') return null;
   try {
+    const headers = {
+      'User-Agent': 'antigravity-update-plugins/1.0',
+      'Accept': 'application/vnd.github+json'
+    };
+    const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
     const res = await fetch(`https://api.github.com/repos/${ownerRepo}/releases/latest`, {
-      headers: {
-        'User-Agent': 'antigravity-update-plugins/1.0',
-        'Accept': 'application/vnd.github+json'
-      },
+      headers,
       signal: AbortSignal.timeout(5000)
     });
+    if (res.status === 403 || res.status === 429) {
+      if (!JSON_OUTPUT) {
+        log(`  ${C.yellow}⚠ GitHub API rate limit (${res.status}) for ${ownerRepo}${C.reset}`);
+      }
+      return null;
+    }
     if (!res.ok) return null;
     const data = await res.json();
     if (data && typeof data.tag_name === 'string') {
@@ -217,18 +231,49 @@ async function fetchLatestGitHubRelease(ownerRepo) {
 }
 
 /**
- * Normalizes a semver-like string for basic equality/order checks.
+ * Normalizes a SemVer 2.0.0 string for equality/order checks (supports prerelease).
  */
+function parseSemver(v) {
+  const clean = String(v).replace(/^v/i, '').split('+')[0];
+  const dashIdx = clean.indexOf('-');
+  const coreStr = dashIdx === -1 ? clean : clean.slice(0, dashIdx);
+  const preStr = dashIdx === -1 ? '' : clean.slice(dashIdx + 1);
+  return {
+    core: coreStr.split('.').map(n => parseInt(n, 10) || 0),
+    pre: preStr ? preStr.split('.') : []
+  };
+}
+
 function compareVersions(a, b) {
   if (!a || !b) return 0;
-  const pa = String(a).replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
-  const pb = String(b).replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
-  const len = Math.max(pa.length, pb.length);
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  const len = Math.max(pa.core.length, pb.core.length);
   for (let i = 0; i < len; i++) {
-    const va = pa[i] || 0;
-    const vb = pb[i] || 0;
+    const va = pa.core[i] || 0;
+    const vb = pb.core[i] || 0;
     if (va < vb) return -1;
     if (va > vb) return 1;
+  }
+  if (pa.pre.length === 0 && pb.pre.length === 0) return 0;
+  if (pa.pre.length === 0) return 1;
+  if (pb.pre.length === 0) return -1;
+  const preLen = Math.max(pa.pre.length, pb.pre.length);
+  for (let i = 0; i < preLen; i++) {
+    if (i >= pa.pre.length) return -1;
+    if (i >= pb.pre.length) return 1;
+    const ia = pa.pre[i];
+    const ib = pb.pre[i];
+    const na = /^\d+$/.test(ia);
+    const nb = /^\d+$/.test(ib);
+    if (na && nb) {
+      const diff = Number(ia) - Number(ib);
+      if (diff !== 0) return diff < 0 ? -1 : 1;
+    } else if (na !== nb) {
+      return na ? -1 : 1;
+    } else if (ia !== ib) {
+      return ia < ib ? -1 : 1;
+    }
   }
   return 0;
 }
@@ -429,6 +474,15 @@ async function main() {
       let status = 'installed';
       if (cmp !== null) {
         status = cmp < 0 ? 'update-available' : (cmp === 0 ? 'up-to-date' : 'ahead');
+      } else if (isGit && plugin.path) {
+        const fetchRes = runCmd('git', ['-C', plugin.path, 'fetch', '--quiet']);
+        if (fetchRes.status === 0) {
+          const behindRes = runCmd('git', ['-C', plugin.path, 'rev-list', '--count', 'HEAD..@{u}']);
+          if (behindRes.status === 0) {
+            const behind = parseInt(behindRes.stdout, 10) || 0;
+            status = behind > 0 ? 'update-available' : 'up-to-date';
+          }
+        }
       }
 
       results.push({
@@ -505,7 +559,8 @@ async function main() {
       validation = validatePlugin(plugin);
     }
 
-    const changed = outcome.ok && afterVer !== beforeVer;
+    const gitPulledChanges = outcome.ok && outcome.action === 'git-pull' && outcome.message !== 'Already up to date';
+    const changed = outcome.ok && (afterVer !== beforeVer || gitPulledChanges);
     const status = outcome.action === 'skipped'
       ? 'skipped'
       : (!outcome.ok ? 'failed' : (changed ? 'updated' : 'up-to-date'));

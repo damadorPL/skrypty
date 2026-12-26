@@ -10,7 +10,14 @@
     $oldOutputEncoding = [Console]::OutputEncoding
     [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
+    $commonScript = Join-Path $PSScriptRoot "common.ps1"
+    if (Test-Path -LiteralPath $commonScript) {
+        . $commonScript
+    }
+
     $summary = [System.Collections.Generic.List[PSObject]]::new()
+
+    try {
 
     function Add-SummaryEntry {
         param(
@@ -102,50 +109,17 @@
         }
     }
 
-    function Update-SessionPath {
-        $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-        $env:Path = (@($machinePath, $userPath) | Where-Object { $_ }) -join ';'
-    }
-
     function Install-GoRelease {
         param([Parameter(Mandatory)]$Release)
 
         $tempMsi = Join-Path $env:TEMP $Release.Filename
-        $oldProgressPref = $ProgressPreference
         try {
-            $ProgressPreference = 'SilentlyContinue'
-            Invoke-WebRequest -Uri $Release.Url -OutFile $tempMsi -UseBasicParsing -ErrorAction Stop
-            $ProgressPreference = $oldProgressPref
-
-            $actualHash = (Get-FileHash -Path $tempMsi -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
-            if ($Release.Sha256 -and $actualHash -ne $Release.Sha256.ToLowerInvariant()) {
-                throw "SHA256 checksum mismatch for $($Release.Filename) (expected $($Release.Sha256), got $actualHash)."
-            }
-
-            $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
-                [Security.Principal.WindowsBuiltInRole]::Administrator
-            )
-            $startParams = @{
-                FilePath     = "msiexec.exe"
-                ArgumentList = "/i `"$tempMsi`" /quiet /norestart"
-                Wait         = $true
-                PassThru     = $true
-            }
-            if (-not $isAdmin) {
-                $startParams.Verb = "RunAs"
-            }
-
-            $proc = Start-Process @startParams
-            if ($proc.ExitCode -ne 0) {
-                throw "msiexec exited with code $($proc.ExitCode)."
-            }
-
+            Invoke-VerifiedDownload -Uri $Release.Url -OutFile $tempMsi -ExpectedSha256 $Release.Sha256
+            Invoke-ElevatedProcess -FilePath "msiexec.exe" -ArgumentList "/i `"$tempMsi`" /quiet /norestart"
             Update-SessionPath
         } finally {
-            $ProgressPreference = $oldProgressPref
-            if (Test-Path $tempMsi) {
-                Remove-Item -Path $tempMsi -Force -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $tempMsi) {
+                Remove-Item -LiteralPath $tempMsi -Force -ErrorAction SilentlyContinue
             }
         }
     }
@@ -173,7 +147,7 @@
             Name       = "bun"
             Command    = "bun"
             Group      = "Programming"
-            InstallCmd = { Invoke-RestMethod bun.sh/install.ps1 | Invoke-Expression }
+            InstallCmd = { Invoke-RestMethod https://bun.sh/install.ps1 | Invoke-Expression }
             DocsUrl    = "https://bun.com/docs/installation#windows"
         },
         @{
@@ -207,6 +181,7 @@
             Write-Host "   Docs: $($tool.DocsUrl)" -ForegroundColor Gray
             try {
                 & $tool.InstallCmd
+                Update-SessionPath
                 Write-Host "✅ '$($tool.Name)' installed successfully." -ForegroundColor Green
             } catch {
                 Write-Host "❌ Failed to install '$($tool.Name)': $($_.Exception.Message)" -ForegroundColor Red
@@ -223,13 +198,6 @@
         Write-Host "==================================================" -ForegroundColor Magenta
     }
 
-    function Write-SectionHeader {
-        param([string]$Title)
-        Write-Host "`n--------------------------------------------------"
-        Write-Host "🔄 Checking $Title" -ForegroundColor Cyan
-        Write-Host "--------------------------------------------------"
-    }
-
     # ===========================================================================
     # PROGRAMMING TOOLS
     # ===========================================================================
@@ -243,7 +211,8 @@
         $uvCmd = Get-Command "uv" -ErrorAction SilentlyContinue
         $uvPath = if ($uvCmd) { $uvCmd.Source } else { Join-Path $env:USERPROFILE ".local\bin\uv.exe" }
         if (Test-Path $uvPath) {
-            $currentUvVersion = (& $uvPath --version).Split(' ')[1]
+            $rawUvVersion = (& $uvPath --version 2>$null | Out-String).Trim()
+            $currentUvVersion = if ($rawUvVersion -match '(\d+\.\d+\.\d+(?:-[\w.]+)?)') { $Matches[1] } else { $rawUvVersion }
             Write-Host "Installed Version: $currentUvVersion" -ForegroundColor Gray
             Write-Host "🔍 Checking for UV updates..." -ForegroundColor Gray
 
@@ -259,10 +228,15 @@
                 Write-Host "⚠️  Newer version available ($latestVersion). Updating UV..." -ForegroundColor Yellow
                 Write-Progress -Activity "Updating UV" -Status "Downloading and installing update..." -PercentComplete -1
                 $null = (& $uvPath self update 2>&1) | Out-String
+                $uvExit = $LASTEXITCODE
                 Write-Progress -Activity "Updating UV" -Completed
 
-                $newUvVersion = (& $uvPath --version).Split(' ')[1]
-                if ($currentUvVersion -ne $newUvVersion) {
+                $rawNewUv = (& $uvPath --version 2>$null | Out-String).Trim()
+                $newUvVersion = if ($rawNewUv -match '(\d+\.\d+\.\d+(?:-[\w.]+)?)') { $Matches[1] } else { $rawNewUv }
+                if ($uvExit -ne 0) {
+                    Write-Host "❌ UV update failed (exit $uvExit)." -ForegroundColor Red
+                    Add-SummaryEntry "Programming" "uv" $currentUvVersion $newUvVersion "Failed"
+                } elseif ($currentUvVersion -ne $newUvVersion) {
                     Write-Host "✅ UV updated successfully ($currentUvVersion -> $newUvVersion)." -ForegroundColor Green
                     Add-SummaryEntry "Programming" "uv" $currentUvVersion $newUvVersion "Updated"
                 } else {
@@ -274,8 +248,10 @@
             Write-Host "⚠️  Global uv not found. Installing via standalone installer..." -ForegroundColor Yellow
             Write-Progress -Activity "Installing UV" -Status "Running installer..." -PercentComplete -1
             Invoke-RestMethod https://astral.sh/uv/install.ps1 | Invoke-Expression
+            Update-SessionPath
             Write-Progress -Activity "Installing UV" -Completed
-            $newUvVersion = (uv --version).Split(' ')[1]
+            $rawNewUv = (uv --version 2>$null | Out-String).Trim()
+            $newUvVersion = if ($rawNewUv -match '(\d+\.\d+\.\d+(?:-[\w.]+)?)') { $Matches[1] } else { $rawNewUv }
             Write-Host "✅ UV installed successfully." -ForegroundColor Green
             Add-SummaryEntry "Programming" "uv" "-" $newUvVersion "Installed"
         }
@@ -344,12 +320,22 @@
         if (Test-VersionLessThan -Current $currentBunVersion -Latest $latestBunVersion) {
             Write-Host "⚠️  Newer version available ($latestBunVersion). Updating Bun..." -ForegroundColor Yellow
             Write-Progress -Activity "Updating Bun" -Status "Running bun upgrade..." -PercentComplete -1
-            $null = (bun upgrade 2>&1) | Out-String
+            $bunOut = (bun upgrade 2>&1) | Out-String
+            $bunExit = $LASTEXITCODE
             Write-Progress -Activity "Updating Bun" -Completed
 
             $newBunVersion = (bun -v).Trim()
-            Write-Host "✅ Bun updated successfully ($currentBunVersion -> $newBunVersion)." -ForegroundColor Green
-            Add-SummaryEntry "Programming" "bun" $currentBunVersion $newBunVersion "Updated"
+            if ($bunExit -ne 0) {
+                Write-Host "❌ Bun update failed (exit $bunExit)." -ForegroundColor Red
+                if ($bunOut.Trim()) { Write-Host $bunOut.Trim() -ForegroundColor Gray }
+                Add-SummaryEntry "Programming" "bun" $currentBunVersion $newBunVersion "Failed"
+            } elseif ($currentBunVersion -ne $newBunVersion) {
+                Write-Host "✅ Bun updated successfully ($currentBunVersion -> $newBunVersion)." -ForegroundColor Green
+                Add-SummaryEntry "Programming" "bun" $currentBunVersion $newBunVersion "Updated"
+            } else {
+                Write-Host "⚠️  Bun version did not change ($currentBunVersion)." -ForegroundColor Yellow
+                Add-SummaryEntry "Programming" "bun" $currentBunVersion $newBunVersion "Unchanged"
+            }
         } else {
             Write-Host "✅ Bun is already up to date." -ForegroundColor Green
             Add-SummaryEntry "Programming" "bun" $currentBunVersion $currentBunVersion "Up to date"
@@ -405,31 +391,15 @@
     if (-not $SkipPhp) {
         $phpComposerScript = Join-Path $PSScriptRoot "php-composer.ps1"
         if (Test-Path $phpComposerScript) {
-            $phpBefore = if (Get-Command php -ErrorAction SilentlyContinue) {
-                $r = (php -v 2>$null | Out-String)
-                if ($r -match 'PHP\s+(\d+\.\d+\.\d+)') { $Matches[1] } else { $null }
-            } else { $null }
-            $compBefore = if (Get-Command composer -ErrorAction SilentlyContinue) {
-                $r = (composer --version --no-ansi 2>$null | Out-String)
-                if ($r -match 'Composer\s+version\s+(\d+\.\d+\.\d+)') { $Matches[1] } else { $null }
-            } else { $null }
-
             . $phpComposerScript
             if (Get-Command "Update-PhpAndComposer" -ErrorAction SilentlyContinue) {
-                Update-PhpAndComposer -Embedded
+                $phpResults = @(Update-PhpAndComposer -Embedded)
+                foreach ($res in $phpResults) {
+                    if ($res -and $res.Tool) {
+                        Add-SummaryEntry "Programming" $res.Tool $res.Before $res.After $res.Status
+                    }
+                }
             }
-
-            $phpAfter = if (Get-Command php -ErrorAction SilentlyContinue) {
-                $r = (php -v 2>$null | Out-String)
-                if ($r -match 'PHP\s+(\d+\.\d+\.\d+)') { $Matches[1] } else { $null }
-            } else { $null }
-            $compAfter = if (Get-Command composer -ErrorAction SilentlyContinue) {
-                $r = (composer --version --no-ansi 2>$null | Out-String)
-                if ($r -match 'Composer\s+version\s+(\d+\.\d+\.\d+)') { $Matches[1] } else { $null }
-            } else { $null }
-
-            Add-SummaryEntry "Programming" "php" $phpBefore $phpAfter $(if ($phpBefore -ne $phpAfter) { "Updated" } elseif ($phpAfter) { "Checked" } else { "Not found" })
-            Add-SummaryEntry "Programming" "composer" $compBefore $compAfter $(if ($compBefore -ne $compAfter) { "Updated" } elseif ($compAfter) { "Checked" } else { "Not found" })
         }
     } else {
         Add-SummaryEntry "Programming" "php / composer" "-" "-" "Skipped"
@@ -518,9 +488,14 @@
                             Write-Host "⚠️  Updating $($meta.Name) from $currentVersion to $latestVersion..." -ForegroundColor Yellow
                             Write-Progress -Activity "Updating Global NPM Packages" -Status "Installing $($meta.Name)@latest..." -PercentComplete -1
                             npm install -g "$($meta.Name)@latest" 2>$null | Out-Null
+                            $npmExit = $LASTEXITCODE
                             Write-Progress -Activity "Updating Global NPM Packages" -Completed
-                            $currentVersion = $latestVersion
-                            $updatedCount++
+                            if ($npmExit -eq 0) {
+                                $currentVersion = $latestVersion
+                                $updatedCount++
+                            } else {
+                                Write-Host "❌ Failed to update $($meta.Name) (exit $npmExit)." -ForegroundColor Red
+                            }
                         }
 
                         $results.Add([PSCustomObject]@{
@@ -575,16 +550,29 @@
 
             $latestClaudeVersion = (npm view @anthropic-ai/claude-code version).Trim()
 
-            if ($currentClaudeVersion -and (Test-VersionLessThan -Current $currentClaudeVersion -Latest $latestClaudeVersion)) {
+            if (-not $currentClaudeVersion) {
+                Write-Host "❌ Could not determine installed Claude Code version." -ForegroundColor Red
+                Add-SummaryEntry "Agent" "claude" "-" "-" "Error"
+            } elseif (Test-VersionLessThan -Current $currentClaudeVersion -Latest $latestClaudeVersion) {
                 Write-Host "⚠️  Newer version available ($latestClaudeVersion). Updating Claude Code..." -ForegroundColor Yellow
                 Write-Progress -Activity "Updating Claude Code" -Status "Running claude update..." -PercentComplete -1
-                $null = (claude update 2>&1) | Out-String
+                $claudeOut = (claude update 2>&1) | Out-String
+                $claudeExit = $LASTEXITCODE
                 Write-Progress -Activity "Updating Claude Code" -Completed
 
                 $rawNewClaude = (claude --version 2>$null | Out-String).Trim()
-                $newClaudeVersion = if ($rawNewClaude -match '(\d+\.\d+\.\d+(?:-[\w.]+)?)') { $Matches[1] } else { $latestClaudeVersion }
-                Write-Host "✅ Claude Code updated successfully ($currentClaudeVersion -> $newClaudeVersion)." -ForegroundColor Green
-                Add-SummaryEntry "Agent" "claude" $currentClaudeVersion $newClaudeVersion "Updated"
+                $newClaudeVersion = if ($rawNewClaude -match '(\d+\.\d+\.\d+(?:-[\w.]+)?)') { $Matches[1] } else { $currentClaudeVersion }
+                if ($claudeExit -ne 0) {
+                    Write-Host "❌ Claude Code update failed (exit $claudeExit)." -ForegroundColor Red
+                    if ($claudeOut.Trim()) { Write-Host $claudeOut.Trim() -ForegroundColor Gray }
+                    Add-SummaryEntry "Agent" "claude" $currentClaudeVersion $newClaudeVersion "Failed"
+                } elseif ($newClaudeVersion -ne $currentClaudeVersion) {
+                    Write-Host "✅ Claude Code updated successfully ($currentClaudeVersion -> $newClaudeVersion)." -ForegroundColor Green
+                    Add-SummaryEntry "Agent" "claude" $currentClaudeVersion $newClaudeVersion "Updated"
+                } else {
+                    Write-Host "⚠️  Claude Code version did not change ($currentClaudeVersion)." -ForegroundColor Yellow
+                    Add-SummaryEntry "Agent" "claude" $currentClaudeVersion $newClaudeVersion "Unchanged"
+                }
             } else {
                 Write-Host "✅ Claude Code is already up to date." -ForegroundColor Green
                 Add-SummaryEntry "Agent" "claude" $currentClaudeVersion $currentClaudeVersion "Up to date"
@@ -724,13 +712,23 @@
                 if ($cuaCheck.update_available) {
                     Write-Host "⚠️  Newer version available ($latestCuaVersion). Updating cua-driver..." -ForegroundColor Yellow
                     Write-Progress -Activity "Updating Cua Driver" -Status "Running cua-driver update --apply..." -PercentComplete -1
-                    $null = (cua-driver update --apply 2>&1) | Out-String
+                    $cuaOut = (cua-driver update --apply 2>&1) | Out-String
+                    $cuaExit = $LASTEXITCODE
                     Write-Progress -Activity "Updating Cua Driver" -Completed
 
                     $rawNewCua = (cua-driver --version 2>$null | Out-String).Trim()
-                    $newCuaVersion = if ($rawNewCua -match '(\d+\.\d+\.\d+(?:-[\w.]+)?)') { $Matches[1] } else { $latestCuaVersion }
-                    Write-Host "✅ cua-driver updated successfully ($currentCuaVersion -> $newCuaVersion)." -ForegroundColor Green
-                    Add-SummaryEntry "Agent" "cua-driver" $currentCuaVersion $newCuaVersion "Updated"
+                    $newCuaVersion = if ($rawNewCua -match '(\d+\.\d+\.\d+(?:-[\w.]+)?)') { $Matches[1] } else { $currentCuaVersion }
+                    if ($cuaExit -ne 0) {
+                        Write-Host "❌ cua-driver update failed (exit $cuaExit)." -ForegroundColor Red
+                        if ($cuaOut.Trim()) { Write-Host $cuaOut.Trim() -ForegroundColor Gray }
+                        Add-SummaryEntry "Agent" "cua-driver" $currentCuaVersion $newCuaVersion "Failed"
+                    } elseif ($newCuaVersion -ne $currentCuaVersion) {
+                        Write-Host "✅ cua-driver updated successfully ($currentCuaVersion -> $newCuaVersion)." -ForegroundColor Green
+                        Add-SummaryEntry "Agent" "cua-driver" $currentCuaVersion $newCuaVersion "Updated"
+                    } else {
+                        Write-Host "⚠️  cua-driver version did not change ($currentCuaVersion)." -ForegroundColor Yellow
+                        Add-SummaryEntry "Agent" "cua-driver" $currentCuaVersion $newCuaVersion "Unchanged"
+                    }
                 } else {
                     Write-Host "✅ cua-driver is already up to date." -ForegroundColor Green
                     Add-SummaryEntry "Agent" "cua-driver" $currentCuaVersion $currentCuaVersion "Up to date"
@@ -773,25 +771,7 @@
     }
 
     # Deduplicate User PATH (normalized trailing slashes, case-insensitive)
-    try {
-        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-        if ($userPath) {
-            $pathItems = $userPath.Split(';', [System.StringSplitOptions]::RemoveEmptyEntries)
-            $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-            $uniqueList = [System.Collections.Generic.List[string]]::new()
-            foreach ($item in $pathItems) {
-                $trimmed = $item.Trim()
-                if (-not $trimmed) { continue }
-                $normalized = $trimmed.TrimEnd('\')
-                if ($seen.Add($normalized)) {
-                    $uniqueList.Add($normalized)
-                }
-            }
-            if ($uniqueList.Count -lt $pathItems.Count) {
-                [Environment]::SetEnvironmentVariable('Path', ($uniqueList -join ';'), 'User')
-            }
-        }
-    } catch {}
+    try { Optimize-UserPath } catch {}
 
     # Final summary table
     if ($summary.Count -gt 0) {
@@ -802,9 +782,10 @@
     }
 
     Write-Host "✅ All checks complete." -ForegroundColor Green
-
-    # Restore original console output encoding
-    if ($oldOutputEncoding) {
-        [Console]::OutputEncoding = $oldOutputEncoding
+    } finally {
+        # Restore original console output encoding
+        if ($oldOutputEncoding) {
+            [Console]::OutputEncoding = $oldOutputEncoding
+        }
     }
 }

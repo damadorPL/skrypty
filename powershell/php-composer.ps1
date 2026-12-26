@@ -18,6 +18,15 @@
         [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
     }
 
+    $commonScript = Join-Path $PSScriptRoot "common.ps1"
+    if (Test-Path -LiteralPath $commonScript) {
+        . $commonScript
+    }
+
+    $embeddedResults = [System.Collections.Generic.List[PSObject]]::new()
+
+    try {
+
     function Read-HostWithTimeout {
         param(
             [Parameter(Mandatory)][string]$Prompt,
@@ -40,45 +49,16 @@
                     Write-Host ""
                     return ""
                 }
-                Write-Host -NoNewline $key.KeyChar
-                $rest = [Console]::ReadLine()
-                return ($key.KeyChar + $rest)
+                if ($key.KeyChar -and -not [char]::IsControl($key.KeyChar)) {
+                    Write-Host -NoNewline $key.KeyChar
+                    $rest = [Console]::ReadLine()
+                    return ($key.KeyChar + $rest)
+                }
             }
             Start-Sleep -Milliseconds 100
         }
         Write-Host "`r$Prompt (auto-proceeded after ${TimeoutSeconds}s)      "
         return ""
-    }
-
-    function Write-PhpSectionHeader {
-        param([string]$Title)
-        Write-Host "`n--------------------------------------------------"
-        Write-Host "🔄 Checking $Title" -ForegroundColor Cyan
-        Write-Host "--------------------------------------------------"
-    }
-
-    function Update-SessionPath {
-        $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-        $env:Path = (@($machinePath, $userPath) | Where-Object { $_ }) -join ';'
-    }
-
-    function Add-UserPathEntry {
-        param([Parameter(Mandatory)][string]$Directory)
-        $normalizedTarget = $Directory.TrimEnd('\')
-        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-        $items = @()
-        if ($userPath) {
-            $items = $userPath.Split(';', [System.StringSplitOptions]::RemoveEmptyEntries) |
-                ForEach-Object { $_.Trim() } |
-                Where-Object { $_ }
-        }
-        $alreadyExists = $items | Where-Object { $_.TrimEnd('\') -ieq $normalizedTarget }
-        if (-not $alreadyExists) {
-            $newItems = @($items) + @($normalizedTarget)
-            [Environment]::SetEnvironmentVariable('Path', ($newItems -join ';'), 'User')
-        }
-        Update-SessionPath
     }
 
     function Get-PhpLinkTarget {
@@ -264,6 +244,11 @@
             [string]$CustomInstallDir
         )
 
+        $existingItem = $null
+        $parentDir = $null
+        $linkTarget = $null
+        $wingetPkgId = $null
+        if ($ExistingPhpDir) {
             $existingItem = Get-Item -Path $ExistingPhpDir -Force -ErrorAction SilentlyContinue
             $parentDir = Split-Path $ExistingPhpDir -Parent
             $linkTarget = Get-PhpLinkTarget -Path $ExistingPhpDir
@@ -271,6 +256,7 @@
             if (-not $wingetPkgId) {
                 $wingetPkgId = Get-WinGetPhpPackageId -TargetPath $ExistingPhpDir
             }
+        }
 
             $escapedBranch = [regex]::Escape($Release.Branch)
             if (-not $CustomInstallDir -and $wingetPkgId -and $wingetPkgId -match "\.$escapedBranch$" -and (Get-Command winget -ErrorAction SilentlyContinue)) {
@@ -284,8 +270,9 @@
                     Copy-Item -Path (Join-Path $ExistingPhpDir "php.ini") -Destination $previousIni -Force
                 }
                 winget upgrade --id $wingetPkgId --source winget --accept-package-agreements --accept-source-agreements
-                if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne -1978335189) {
-                    throw "winget upgrade for $wingetPkgId failed with exit code $LASTEXITCODE."
+                $wingetExit = $LASTEXITCODE
+                if ($wingetExit -ne 0 -and $wingetExit -ne -1978335189) {
+                    throw "winget upgrade for $wingetPkgId failed with exit code $wingetExit."
                 }
                 if ($previousIni -and (Test-Path $previousIni)) {
                     $targetIniDir = if ($linkTarget -and (Test-Path $linkTarget)) { $linkTarget } else { $ExistingPhpDir }
@@ -298,18 +285,9 @@
 
             $tempZip = Join-Path $env:TEMP $Release.Filename
         $tempExtract = Join-Path $env:TEMP ("php-extract-" + [guid]::NewGuid().ToString("N"))
-        $oldProgressPref = $ProgressPreference
 
         try {
-            $ProgressPreference = 'SilentlyContinue'
-            Invoke-WebRequest -Uri $Release.Url -OutFile $tempZip -Headers @{ "User-Agent" = "PowerShell" } `
-                -UseBasicParsing -ErrorAction Stop
-            $ProgressPreference = $oldProgressPref
-
-            $actualHash = (Get-FileHash -Path $tempZip -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
-            if ($Release.Sha256 -and $actualHash -ne $Release.Sha256.ToLowerInvariant()) {
-                throw "SHA256 checksum mismatch for $($Release.Filename) (expected $($Release.Sha256), got $actualHash)."
-            }
+            Invoke-VerifiedDownload -Uri $Release.Url -OutFile $tempZip -ExpectedSha256 $Release.Sha256
 
             New-Item -ItemType Directory -Path $tempExtract -Force | Out-Null
             Expand-Archive -Path $tempZip -DestinationPath $tempExtract -Force -ErrorAction Stop
@@ -505,26 +483,14 @@ New-Item -ItemType Junction -Path '$escapedJunction' -Target '$escapedTarget' -F
         $pharPath = Join-Path $InstallDir "composer.phar"
         $batPath = Join-Path $InstallDir "composer.bat"
         $tempPhar = Join-Path $env:TEMP ("composer-" + [guid]::NewGuid().ToString("N") + ".phar")
-        $oldProgressPref = $ProgressPreference
 
         try {
-            $ProgressPreference = 'SilentlyContinue'
-            Invoke-WebRequest -Uri $Release.Url -OutFile $tempPhar -UseBasicParsing -ErrorAction Stop
-            $ProgressPreference = $oldProgressPref
-
-            # Verify optional sha256sum if published for this release
-            try {
-                $shaSumText = (Invoke-RestMethod -Uri "$($Release.Url).sha256sum" -ErrorAction Stop).Trim()
-                if ($shaSumText -match '^([a-fA-F0-9]{64})\b') {
-                    $expectedHash = $Matches[1].ToLowerInvariant()
-                    $actualHash = (Get-FileHash -Path $tempPhar -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
-                    if ($actualHash -ne $expectedHash) {
-                        throw "SHA256 checksum mismatch for composer.phar (expected $expectedHash, got $actualHash)."
-                    }
-                }
-            } catch {
-                if ($_.Exception.Message -like "SHA256 checksum mismatch*") { throw }
+            $shaSumText = (Invoke-RestMethod -Uri "$($Release.Url).sha256sum" -ErrorAction Stop).Trim()
+            if ($shaSumText -notmatch '^([a-fA-F0-9]{64})\b') {
+                throw "Invalid SHA256 checksum format from $($Release.Url).sha256sum."
             }
+            $expectedHash = $Matches[1].ToLowerInvariant()
+            Invoke-VerifiedDownload -Uri $Release.Url -OutFile $tempPhar -ExpectedSha256 $expectedHash
 
             Move-Item -Path $tempPhar -Destination $pharPath -Force
 
@@ -533,7 +499,6 @@ New-Item -ItemType Junction -Path '$escapedJunction' -Target '$escapedTarget' -F
 
             Add-UserPathEntry -Directory $InstallDir
         } finally {
-            $ProgressPreference = $oldProgressPref
             if (Test-Path $tempPhar) { Remove-Item -Path $tempPhar -Force -ErrorAction SilentlyContinue }
         }
     }
@@ -541,7 +506,10 @@ New-Item -ItemType Junction -Path '$escapedJunction' -Target '$escapedTarget' -F
     # ---------------------------------------------------------------------------
     # PHP (Install / Update)
     # ---------------------------------------------------------------------------
-    Write-PhpSectionHeader "PHP"
+    Write-SectionHeader "PHP"
+    $phpBefore = $null
+    $phpAfter = $null
+    $phpStatus = "Error"
     try {
         $phpCmd = Get-Command "php" -ErrorAction SilentlyContinue
         $existingPhpDir = if ($phpCmd) { Split-Path $phpCmd.Source -Parent } else { $null }
@@ -603,26 +571,47 @@ New-Item -ItemType Junction -Path '$escapedJunction' -Target '$escapedTarget' -F
                 Write-Progress -Activity $activity -Completed
 
                 $rawNewPhp = (php -v 2>$null | Out-String).Trim()
-                $newPhpVersion = if ($rawNewPhp -match 'PHP\s+(\d+\.\d+\.\d+)') { $Matches[1] } else { $latestPhp.Version }
-                if ($currentPhpVersion) {
-                    Write-Host "✅ PHP updated successfully ($currentPhpVersion -> $newPhpVersion)." -ForegroundColor Green
-                } else {
+                $newPhpVersion = if ($rawNewPhp -match 'PHP\s+(\d+\.\d+\.\d+)') { $Matches[1] } else { $currentPhpVersion }
+                $phpBefore = $currentPhpVersion
+                $phpAfter = $newPhpVersion
+                if (-not $currentPhpVersion -and $newPhpVersion) {
                     Write-Host "✅ PHP $newPhpVersion installed successfully." -ForegroundColor Green
+                    $phpStatus = "Installed"
+                } elseif ($newPhpVersion -ne $currentPhpVersion) {
+                    Write-Host "✅ PHP updated successfully ($currentPhpVersion -> $newPhpVersion)." -ForegroundColor Green
+                    $phpStatus = "Updated"
+                } else {
+                    Write-Host "✅ PHP is already up to date ($newPhpVersion)." -ForegroundColor Green
+                    $phpStatus = "Up to date"
                 }
             } else {
                 Write-Host "✅ PHP is already at $($latestPhp.Version)." -ForegroundColor Green
+                $phpBefore = $currentPhpVersion
+                $phpAfter = $currentPhpVersion
+                $phpStatus = "Up to date"
             }
+        } else {
+            $phpBefore = $currentPhpVersion
+            $phpAfter = $currentPhpVersion
+            $phpStatus = "Skipped"
         }
     } catch {
         Write-Progress -Activity "Updating PHP" -Completed
         Write-Progress -Activity "Installing PHP" -Completed
         Write-Host "❌ Could not check/update PHP: $($_.Exception.Message)" -ForegroundColor Red
+        $phpBefore = $currentPhpVersion
+        $phpAfter = $currentPhpVersion
+        $phpStatus = "Error"
     }
+    $embeddedResults.Add([PSCustomObject]@{ Tool = "php"; Before = $phpBefore; After = $phpAfter; Status = $phpStatus })
 
     # ---------------------------------------------------------------------------
     # Composer (Install / Update)
     # ---------------------------------------------------------------------------
-    Write-PhpSectionHeader "Composer"
+    Write-SectionHeader "Composer"
+    $compBefore = $null
+    $compAfter = $null
+    $compStatus = "Error"
     try {
         if (-not (Get-Command "php" -ErrorAction SilentlyContinue)) {
             throw "PHP is required to install or run Composer, but 'php' was not found in PATH."
@@ -650,6 +639,9 @@ New-Item -ItemType Junction -Path '$escapedJunction' -Target '$escapedTarget' -F
 
         if (-not $latestComposer) {
             Write-Host "⏭️  Skipped Composer." -ForegroundColor Gray
+            $compBefore = $currentComposerVersion
+            $compAfter = $currentComposerVersion
+            $compStatus = "Skipped"
         } elseif (-not $currentComposerVersion) {
             Write-Progress -Activity "Installing Composer" -Status "Downloading Composer $($latestComposer.Version)..." -PercentComplete -1
             Install-ComposerRelease -Release $latestComposer -InstallDir $ComposerInstallDir
@@ -658,6 +650,9 @@ New-Item -ItemType Junction -Path '$escapedJunction' -Target '$escapedTarget' -F
             $rawNewComposer = (composer --version --no-ansi 2>$null | Out-String).Trim()
             $newComposerVersion = if ($rawNewComposer -match 'Composer\s+version\s+(\d+\.\d+\.\d+)') { $Matches[1] } else { $latestComposer.Version }
             Write-Host "✅ Composer $newComposerVersion installed successfully." -ForegroundColor Green
+            $compBefore = $null
+            $compAfter = $newComposerVersion
+            $compStatus = "Installed"
         } elseif ($currentComposerVersion -ne $latestComposer.Version) {
             $channelFlag = "--$($latestComposer.Channel)"
             Write-Host "Target Version:    $($latestComposer.Version) ($($latestComposer.Label))" -ForegroundColor Gray
@@ -670,36 +665,49 @@ New-Item -ItemType Junction -Path '$escapedJunction' -Target '$escapedTarget' -F
                 $composerDir = Split-Path $composerCmd.Source -Parent
                 if (-not (Test-DirectoryWritable -Path $composerDir)) {
                     $escapedComposer = $composerCmd.Source -replace "'", "''"
-                    $proc = Start-Process -FilePath "powershell.exe" `
-                        -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"& '$escapedComposer' self-update $channelFlag --no-interaction --no-ansi`"" `
-                        -Verb RunAs -Wait -PassThru
-                    if ($proc.ExitCode -ne 0) {
-                        throw "Elevated composer self-update failed with exit code $($proc.ExitCode)."
-                    }
+                    $phpDir = Split-Path (Get-Command "php" -ErrorAction Stop).Source -Parent
+                    $escapedPhpDir = $phpDir -replace "'", "''"
+                    Invoke-ElevatedProcess -FilePath "powershell.exe" `
+                        -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"`$env:Path = '$escapedPhpDir;' + `$env:Path; & '$escapedComposer' self-update $channelFlag --no-interaction --no-ansi`""
                 } else {
                     throw "composer self-update failed: $($updateOutput.Trim())"
                 }
             }
 
             $rawNewComposer = (& $composerCmd.Source --version --no-ansi 2>$null | Out-String).Trim()
-            $newComposerVersion = if ($rawNewComposer -match 'Composer\s+version\s+(\d+\.\d+\.\d+)') { $Matches[1] } else { $latestComposer.Version }
+            $newComposerVersion = if ($rawNewComposer -match 'Composer\s+version\s+(\d+\.\d+\.\d+)') { $Matches[1] } else { $currentComposerVersion }
+            $compBefore = $currentComposerVersion
+            $compAfter = $newComposerVersion
             if ($currentComposerVersion -ne $newComposerVersion) {
                 Write-Host "✅ Composer updated successfully ($currentComposerVersion -> $newComposerVersion)." -ForegroundColor Green
+                $compStatus = "Updated"
             } else {
                 Write-Host "❌ Composer update failed (remained $currentComposerVersion)." -ForegroundColor Red
+                $compStatus = "Failed"
             }
         } else {
             Write-Host "✅ Composer is already at $($latestComposer.Version)." -ForegroundColor Green
+            $compBefore = $currentComposerVersion
+            $compAfter = $currentComposerVersion
+            $compStatus = if ($currentComposerVersion) { "Up to date" } else { "Skipped" }
         }
     } catch {
         Write-Progress -Activity "Updating Composer" -Completed
         Write-Progress -Activity "Installing Composer" -Completed
         Write-Host "❌ Could not check/update Composer: $($_.Exception.Message)" -ForegroundColor Red
+        $compBefore = $currentComposerVersion
+        $compAfter = $currentComposerVersion
+        $compStatus = "Error"
     }
+    $embeddedResults.Add([PSCustomObject]@{ Tool = "composer"; Before = $compBefore; After = $compAfter; Status = $compStatus })
 
-    if (-not $Embedded) {
+    if ($Embedded) {
+        return $embeddedResults
+    } else {
         Write-Host "`n✅ All PHP & Composer checks complete." -ForegroundColor Green
-        if ($oldOutputEncoding) {
+    }
+    } finally {
+        if (-not $Embedded -and $oldOutputEncoding) {
             [Console]::OutputEncoding = $oldOutputEncoding
         }
     }

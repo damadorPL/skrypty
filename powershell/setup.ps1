@@ -25,11 +25,14 @@ $repoDir = $PSScriptRoot
 
 Write-Host '=== Setup PowerShell + Oh My Posh ===' -ForegroundColor Cyan
 
-# 1. Oh My Posh (winget)
+# 1. Oh My Posh & PowerShell 7 (winget)
 if (-not $SkipWinget) {
+    $wingetInstalled = $false
     if (-not (Get-Command oh-my-posh -ErrorAction SilentlyContinue)) {
         Write-Host 'Instalowanie Oh My Posh przez winget...' -ForegroundColor Yellow
         winget install --id JanDeDobbeleer.OhMyPosh --source winget --accept-package-agreements --accept-source-agreements
+        if ($LASTEXITCODE -ne 0) { throw "winget install OhMyPosh failed (exit $LASTEXITCODE)." }
+        $wingetInstalled = $true
     } else {
         Write-Host "Oh My Posh juz zainstalowany: $(oh-my-posh version)" -ForegroundColor Green
     }
@@ -37,9 +40,17 @@ if (-not $SkipWinget) {
     if (-not (Get-Command pwsh -ErrorAction SilentlyContinue)) {
         Write-Host 'Instalowanie PowerShell 7 przez winget...' -ForegroundColor Yellow
         winget install --id Microsoft.PowerShell --source winget --accept-package-agreements --accept-source-agreements
+        if ($LASTEXITCODE -ne 0) { throw "winget install Microsoft.PowerShell failed (exit $LASTEXITCODE)." }
+        $wingetInstalled = $true
     } else {
         $pwshVer = pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
         Write-Host "PowerShell 7 juz zainstalowany: $pwshVer" -ForegroundColor Green
+    }
+
+    if ($wingetInstalled) {
+        $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+        $env:Path = (@($machinePath, $userPath) | Where-Object { $_ }) -join ';'
     }
 }
 
@@ -48,6 +59,7 @@ if (-not $SkipFonts -and (Get-Command oh-my-posh -ErrorAction SilentlyContinue))
     foreach ($font in @('FiraCode', 'FiraMono')) {
         Write-Host "Instalacja / aktualizacja czcionki Nerd Font: $font..." -ForegroundColor Yellow
         oh-my-posh font install $font
+        if ($LASTEXITCODE -ne 0) { Write-Warning "oh-my-posh font install $font zakonczone kodem $LASTEXITCODE." }
     }
 }
 
@@ -57,17 +69,20 @@ if (-not $SkipModules) {
         'CompletionPredictor',
         'Microsoft.WinGet.CommandNotFound'
     )
-    $pwshCmd = if (Get-Command pwsh -ErrorAction SilentlyContinue) { 'pwsh' } else { 'powershell' }
+    if (-not (Get-Command pwsh -ErrorAction SilentlyContinue)) {
+        throw "PowerShell 7 (pwsh) nie jest dostepny w PATH. Uruchom ponownie terminal i ponow setup.ps1."
+    }
     foreach ($mod in $modules) {
         Write-Host "Sprawdzanie modulu: $mod..." -ForegroundColor Yellow
-        & $pwshCmd -NoProfile -Command "
+        pwsh -NoProfile -Command "
             if (-not (Get-Module -ListAvailable -Name '$mod')) {
-                Install-Module -Name '$mod' -Scope CurrentUser -Force -AllowClobber
+                Install-Module -Name '$mod' -Scope CurrentUser -Force -AllowClobber -ErrorAction Stop
                 Write-Host 'Zainstalowano: $mod' -ForegroundColor Green
             } else {
                 Write-Host 'Juz obecny: $mod' -ForegroundColor Green
             }
         "
+        if ($LASTEXITCODE -ne 0) { throw "Instalacja modulu $mod nie powiodla sie (exit $LASTEXITCODE)." }
     }
 }
 
@@ -84,17 +99,20 @@ $copies = @(
     @{ Src = 'powershell.config.json';           Dst = Join-Path $profileDir 'powershell.config.json' },
     @{ Src = 'update.ps1';                       Dst = Join-Path $profileDir 'update.ps1' },
     @{ Src = 'php-composer.ps1';                 Dst = Join-Path $profileDir 'php-composer.ps1' },
+    @{ Src = 'common.ps1';                       Dst = Join-Path $profileDir 'common.ps1' },
     @{ Src = '..\antigravity\update-plugins.js'; Dst = Join-Path $profileDir 'update-plugins.js' }
 )
 
 foreach ($item in $copies) {
-    $srcPath = Join-Path $repoDir $item.Src
-    if (Test-Path $srcPath) {
-        if (Test-Path $item.Dst) {
-            Copy-Item -Path $item.Dst -Destination "$($item.Dst).bak" -Force
+    $srcPath = [IO.Path]::GetFullPath((Join-Path $repoDir $item.Src))
+    $dstPath = [IO.Path]::GetFullPath($item.Dst)
+    if (Test-Path -LiteralPath $srcPath) {
+        if ($srcPath -ieq $dstPath) { continue }
+        if ((Test-Path -LiteralPath $dstPath) -and -not (Test-Path -LiteralPath "$dstPath.bak")) {
+            Copy-Item -LiteralPath $dstPath -Destination "$dstPath.bak" -Force
         }
-        Copy-Item -Path $srcPath -Destination $item.Dst -Force
-        Write-Host "Skopiowano: $($item.Src) -> $($item.Dst)" -ForegroundColor Green
+        Copy-Item -LiteralPath $srcPath -Destination $dstPath -Force
+        Write-Host "Skopiowano: $($item.Src) -> $dstPath" -ForegroundColor Green
     } else {
         Write-Warning "Brak pliku zrodlowego: $srcPath"
     }
