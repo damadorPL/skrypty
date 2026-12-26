@@ -508,10 +508,30 @@ async function main() {
         : `Git: ${C.dim}n/a${C.reset}`;
       const statusNote = latestGh
         ? (status === 'update-available'
-            ? ` ${C.yellow}(update available: ${releaseInfo.tagName})${C.reset}`
+            ? (isMarketplace && !isGit
+                ? ` ${C.dim}(update available: ${releaseInfo.tagName}, marketplace-only - skipped)${C.reset}`
+                : ` ${C.yellow}(update available: ${releaseInfo.tagName})${C.reset}`)
             : (status === 'up-to-date' ? ` ${C.green}(up-to-date)${C.reset}` : ` ${C.cyan}(ahead)${C.reset}`))
         : '';
       log(`• ${C.bold}${plugin.name}${C.reset} ${C.dim}[${stateLabel}, ${sourceLabel}]${C.reset} — ${localLabel} / ${gitLabel}${statusNote}`);
+      continue;
+    }
+
+    // Skip marketplace-only plugins (not git-backed)
+    if (isMarketplace && !isGit) {
+      results.push({
+        name: plugin.name,
+        source: sourceLabel,
+        isMarketplace: true,
+        enabled: plugin.enabled,
+        beforeVersion: beforeVer,
+        afterVersion: beforeVer,
+        latestGitHubRelease: latestGh,
+        action: 'skipped',
+        status: 'skipped',
+        message: 'Marketplace-only plugin (skipped)'
+      });
+      log(`• ${C.bold}${plugin.name}${C.reset} ${C.dim}(${beforeVer}, ${stateLabel}, ${sourceLabel})${C.reset} — ${C.yellow}↷ skipped:${C.reset} marketplace-only plugin`);
       continue;
     }
 

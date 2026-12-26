@@ -641,7 +641,10 @@
                     $state = if ($p.enabled -eq $true) { "enabled" } elseif ($p.enabled -eq $false) { "disabled" } else { "unknown" }
                     $localText = if ($p.isMarketplace) { "Marketplace: $($p.version)" } else { "Installed: $($p.version)" }
                     $gitText = if ($p.gitVersion) { "Git: $($p.gitVersion)" } else { "Git: n/a" }
-                    if ($p.status -eq "update-available") {
+                    $isMarketplaceOnly = ($p.isMarketplace -eq $true) -and ($p.isGit -ne $true)
+                    if ($p.status -eq "update-available" -and $isMarketplaceOnly) {
+                        Write-Host "↷  $($p.name) [$state] — $localText / $gitText (marketplace-only, skipped)" -ForegroundColor DarkGray
+                    } elseif ($p.status -eq "update-available") {
                         $updatesAvailable += $p
                         Write-Host "⚠️  $($p.name) [$state] — $localText / $gitText (update available)" -ForegroundColor Yellow
                     } else {
