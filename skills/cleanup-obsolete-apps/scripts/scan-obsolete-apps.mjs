@@ -400,16 +400,28 @@ function scanDevToolReleases(homeDir, runningPaths, findings) {
   ];
 
   for (const kv of knownVersionRoots) {
-    const subs = safeReaddirDirs(kv.root)
+    if (!fs.existsSync(kv.root)) continue;
+    let entries = [];
+    try {
+      entries = fs.readdirSync(kv.root, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    const dirs = entries.filter((d) => d.isDirectory() && !d.isSymbolicLink());
+    const subs = dirs
       .map((d) => ({ name: d.name, fullPath: path.join(kv.root, d.name), parsed: parseVersion(d.name) }))
       .filter((x) => x.parsed !== null);
 
+    let newest = null;
+    const obsoleteNames = new Set();
     if (subs.length > 1) {
       subs.sort((a, b) => compareVersions(b.parsed, a.parsed));
-      const newest = subs[0];
+      newest = subs[0];
       for (let i = 1; i < subs.length; i += 1) {
         const old = subs[i];
         if (!isPathRunning(old.fullPath, runningPaths)) {
+          obsoleteNames.add(old.name);
           findings.push({
             confidence: "high",
             category: "obsolete-version",
@@ -422,6 +434,88 @@ function scanDevToolReleases(homeDir, runningPaths, findings) {
           });
         }
       }
+    } else if (subs.length === 1) {
+      newest = subs[0];
+    }
+
+    // Flag leftover .tmp* staging directories inside version roots (e.g., vite-plus bun/.tmp*)
+    for (const d of dirs) {
+      if (/^\.tmp/i.test(d.name)) {
+        const tmpPath = path.join(kv.root, d.name);
+        if (!isPathRunning(tmpPath, runningPaths)) {
+          findings.push({
+            confidence: "high",
+            category: "upgrade-leftover",
+            scope: "home",
+            app: kv.name,
+            path: tmpPath,
+            detectedVersion: d.name,
+            installedVersion: newest ? newest.name : "-",
+            sizeBytes: getDirSize(tmpPath),
+          });
+        }
+      }
+    }
+
+    // Flag orphaned <version>.lock files whose version directory is missing or obsolete
+    const dirNames = new Set(dirs.map((d) => d.name));
+    for (const f of entries) {
+      if (!f.isFile()) continue;
+      const match = f.name.match(/^(.+)\.lock$/i);
+      if (!match) continue;
+      const baseVer = match[1];
+      if (!parseVersion(baseVer)) continue;
+      if (!dirNames.has(baseVer) || obsoleteNames.has(baseVer)) {
+        const lockPath = path.join(kv.root, f.name);
+        let sizeBytes = 0;
+        try {
+          sizeBytes = fs.statSync(lockPath).size;
+        } catch {
+          // ignore stat errors
+        }
+        findings.push({
+          confidence: "high",
+          category: "upgrade-leftover",
+          scope: "home",
+          app: kv.name,
+          path: lockPath,
+          detectedVersion: f.name,
+          installedVersion: newest ? newest.name : "-",
+          sizeBytes,
+        });
+      }
+    }
+  }
+
+  // Flag leftover *.old binaries in vite-plus\bin (e.g., vp.exe.<id>.old)
+  const vitePlusBin = path.join(localAppData, "vite-plus", "bin");
+  if (fs.existsSync(vitePlusBin)) {
+    try {
+      for (const f of fs.readdirSync(vitePlusBin, { withFileTypes: true })) {
+        if (f.isFile() && /\.old$/i.test(f.name)) {
+          const oldBinPath = path.join(vitePlusBin, f.name);
+          if (!isPathRunning(oldBinPath, runningPaths)) {
+            let sizeBytes = 0;
+            try {
+              sizeBytes = fs.statSync(oldBinPath).size;
+            } catch {
+              // ignore stat errors
+            }
+            findings.push({
+              confidence: "high",
+              category: "upgrade-leftover",
+              scope: "home",
+              app: "Vite Plus Binaries",
+              path: oldBinPath,
+              detectedVersion: f.name,
+              installedVersion: "-",
+              sizeBytes,
+            });
+          }
+        }
+      }
+    } catch {
+      // ignore unreadable bin directory
     }
   }
 }
@@ -986,13 +1080,15 @@ function removePaths(pathsFile, homeDir, permanent, prunePnpm) {
         results.push({ path: resolved, status: "deleted-permanently" });
       } else {
         const escaped = resolved.replace(/'/g, "''");
+        const isDir = fs.lstatSync(resolved).isDirectory();
+        const method = isDir ? "DeleteDirectory" : "DeleteFile";
         execFileSync(
           "powershell.exe",
           [
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            `Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('${escaped}', 'OnlyErrorDialogs', 'SendToRecycleBin')`,
+            `Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::${method}('${escaped}', 'OnlyErrorDialogs', 'SendToRecycleBin')`,
           ],
           { encoding: "utf8" }
         );
