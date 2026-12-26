@@ -213,8 +213,10 @@ $ExecutionContext.InvokeCommand.CommandNotFoundAction = {
 function va {
     if (Test-Path '.\.venv\Scripts\activate.ps1') {
         & '.\.venv\Scripts\activate.ps1'
-    } else {
+    } elseif (Test-Path '.\.venv\Scripts\activate') {
         & '.\.venv\Scripts\activate'
+    } else {
+        Write-Warning "No .venv found in $(Get-Location). Run 'vc' to create one."
     }
 }
 
@@ -253,16 +255,13 @@ function update {
         [switch]$SkipAgents,
         [switch]$SkipNpm
     )
-    # Dynamically find update.ps1 (or legacy update_tools.ps1) relative to the profile directory
+    # Dynamically find update.ps1 relative to the profile directory
     $scriptDir = Split-Path $PROFILE
     $updateScript = Join-Path $scriptDir "update.ps1"
-    if (-not (Test-Path $updateScript)) {
-        $updateScript = Join-Path $scriptDir "update_tools.ps1"
-    }
     if (Test-Path $updateScript) {
         . $updateScript
         Get-UpdateTools @PSBoundParameters
     } else {
-        Write-Host "Update script not found in $scriptDir (expected update.ps1 or update_tools.ps1)" -ForegroundColor Red
+        Write-Host "Update script not found in $scriptDir (expected update.ps1)" -ForegroundColor Red
     }
 }

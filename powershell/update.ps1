@@ -102,6 +102,12 @@
         }
     }
 
+    function Update-SessionPath {
+        $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+        $env:Path = (@($machinePath, $userPath) | Where-Object { $_ }) -join ';'
+    }
+
     function Install-GoRelease {
         param([Parameter(Mandatory)]$Release)
 
@@ -135,9 +141,7 @@
                 throw "msiexec exited with code $($proc.ExitCode)."
             }
 
-            $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-            $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-            $env:Path = (@($machinePath, $userPath) | Where-Object { $_ }) -join ';'
+            Update-SessionPath
         } finally {
             $ProgressPreference = $oldProgressPref
             if (Test-Path $tempMsi) {
@@ -438,12 +442,15 @@
         Write-SectionHeader "NPM Global Packages"
         try {
             Write-Host "🔍 Fetching global package list..." -ForegroundColor Gray
-            $npmListJson = npm list -g --depth=0 --json 2>$null
-            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrEmpty($npmListJson)) {
+            $npmListJson = (npm list -g --depth=0 --json 2>$null | Out-String)
+            $packagesObj = if (-not [string]::IsNullOrWhiteSpace($npmListJson)) {
+                try { $npmListJson | ConvertFrom-Json } catch { $null }
+            } else { $null }
+
+            if (-not $packagesObj) {
                 Write-Host "⚠️  No global npm packages found or npm list failed." -ForegroundColor Yellow
                 Add-SummaryEntry "Programming" "npm globals" "-" "-" "None / Error"
             } else {
-                $packagesObj = $npmListJson | ConvertFrom-Json
                 $dependencies = $packagesObj.dependencies
 
                 if ($dependencies) {
@@ -454,44 +461,34 @@
                     }
 
                     # Fetch registry metadata in parallel on PS 7+, sequentially on PS 5.1
+                    $getNpmMeta = {
+                        param($pkg)
+                        $viewData = npm view $pkg.Name version time.modified --json 2>$null
+                        $latest = "Unknown"
+                        $modifiedStr = $null
+                        if ($viewData) {
+                            try {
+                                $info = $viewData | ConvertFrom-Json
+                                $latest = $info.version
+                                $modifiedStr = $info.'time.modified'
+                            } catch {}
+                        }
+                        [PSCustomObject]@{
+                            Name        = $pkg.Name
+                            Current     = $pkg.Current
+                            Latest      = $latest
+                            ModifiedStr = $modifiedStr
+                        }
+                    }
+
                     $pkgMeta = if ($PSVersionTable.PSVersion.Major -ge 7 -and @($pkgEntries).Count -gt 1) {
+                        $fnText = $getNpmMeta.ToString()
                         $pkgEntries | ForEach-Object -Parallel {
-                            $pkg = $_
-                            $viewData = npm view $pkg.Name version time.modified --json 2>$null
-                            $latest = "Unknown"
-                            $modifiedStr = $null
-                            if ($viewData) {
-                                try {
-                                    $info = $viewData | ConvertFrom-Json
-                                    $latest = $info.version
-                                    $modifiedStr = $info.'time.modified'
-                                } catch {}
-                            }
-                            [PSCustomObject]@{
-                                Name        = $pkg.Name
-                                Current     = $pkg.Current
-                                Latest      = $latest
-                                ModifiedStr = $modifiedStr
-                            }
+                            & ([scriptblock]::Create($using:fnText)) $_
                         } -ThrottleLimit 8
                     } else {
                         foreach ($pkg in $pkgEntries) {
-                            $viewData = npm view $pkg.Name version time.modified --json 2>$null
-                            $latest = "Unknown"
-                            $modifiedStr = $null
-                            if ($viewData) {
-                                try {
-                                    $info = $viewData | ConvertFrom-Json
-                                    $latest = $info.version
-                                    $modifiedStr = $info.'time.modified'
-                                } catch {}
-                            }
-                            [PSCustomObject]@{
-                                Name        = $pkg.Name
-                                Current     = $pkg.Current
-                                Latest      = $latest
-                                ModifiedStr = $modifiedStr
-                            }
+                            & $getNpmMeta $pkg
                         }
                     }
 
@@ -612,17 +609,26 @@
 
             Write-Progress -Activity "Checking Antigravity CLI" -Status "Checking for updates..." -PercentComplete -1
             $updateOutput = (agy update 2>&1) | Out-String
+            $agyExit = $LASTEXITCODE
             Write-Progress -Activity "Checking Antigravity CLI" -Completed
 
-            if ($updateOutput -match "already|latest version|up to date") {
+            if ($agyExit -ne 0) {
+                Write-Host "❌ Antigravity CLI (agy) update failed (exit $agyExit)." -ForegroundColor Red
+                if ($updateOutput.Trim()) { Write-Host $updateOutput.Trim() -ForegroundColor Gray }
+                Add-SummaryEntry "Agent" "agy" $currentAgyVersion "-" "Error"
+            } elseif ($updateOutput -match "already|latest version|up to date") {
                 Write-Host "✅ Antigravity CLI (agy) is already up to date." -ForegroundColor Green
                 Add-SummaryEntry "Agent" "agy" $currentAgyVersion $currentAgyVersion "Up to date"
             } else {
-                Write-Host "⚠️  Newer version available. Updating Antigravity CLI (agy)..." -ForegroundColor Yellow
                 $rawNewAgy = (agy --version 2>$null | Out-String).Trim()
                 $newAgyVersion = if ($rawNewAgy -match '(\d+\.\d+\.\d+(?:-[\w.]+)?)') { $Matches[1] } else { "latest" }
-                Write-Host "✅ Antigravity CLI (agy) updated successfully ($currentAgyVersion -> $newAgyVersion)." -ForegroundColor Green
-                Add-SummaryEntry "Agent" "agy" $currentAgyVersion $newAgyVersion "Updated"
+                if ($currentAgyVersion -and $newAgyVersion -eq $currentAgyVersion) {
+                    Write-Host "✅ Antigravity CLI (agy) is already up to date." -ForegroundColor Green
+                    Add-SummaryEntry "Agent" "agy" $currentAgyVersion $newAgyVersion "Up to date"
+                } else {
+                    Write-Host "✅ Antigravity CLI (agy) updated successfully ($currentAgyVersion -> $newAgyVersion)." -ForegroundColor Green
+                    Add-SummaryEntry "Agent" "agy" $currentAgyVersion $newAgyVersion "Updated"
+                }
             }
         } catch {
             Write-Progress -Activity "Checking Antigravity CLI" -Completed

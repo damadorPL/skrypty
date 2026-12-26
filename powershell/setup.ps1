@@ -84,7 +84,7 @@ $copies = @(
     @{ Src = 'powershell.config.json';           Dst = Join-Path $profileDir 'powershell.config.json' },
     @{ Src = 'update.ps1';                       Dst = Join-Path $profileDir 'update.ps1' },
     @{ Src = 'php-composer.ps1';                 Dst = Join-Path $profileDir 'php-composer.ps1' },
-    @{ Src = 'update-plugins.js';                Dst = Join-Path $profileDir 'update-plugins.js' }
+    @{ Src = '..\antigravity\update-plugins.js'; Dst = Join-Path $profileDir 'update-plugins.js' }
 )
 
 foreach ($item in $copies) {
