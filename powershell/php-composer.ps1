@@ -557,6 +557,9 @@ New-Item -ItemType Junction -Path '$escapedJunction' -Target '$escapedTarget' -F
 
         if (-not $latestPhp) {
             Write-Host "⏭️  Skipped PHP." -ForegroundColor Gray
+            $phpBefore = $currentPhpVersion
+            $phpAfter = $currentPhpVersion
+            $phpStatus = "Skipped"
         } else {
             $needsPhpInstall = (-not $currentPhpVersion) -or ($currentPhpVersion -ne $latestPhp.Version)
 
@@ -590,10 +593,6 @@ New-Item -ItemType Junction -Path '$escapedJunction' -Target '$escapedTarget' -F
                 $phpAfter = $currentPhpVersion
                 $phpStatus = "Up to date"
             }
-        } else {
-            $phpBefore = $currentPhpVersion
-            $phpAfter = $currentPhpVersion
-            $phpStatus = "Skipped"
         }
     } catch {
         Write-Progress -Activity "Updating PHP" -Completed
