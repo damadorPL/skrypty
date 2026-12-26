@@ -3,6 +3,11 @@
   "palette": {
     "white": "#ffffff",
     "pink": "#ffafd2",
+    "hotpink": "#ff70a6",
+    "peach": "#ffbebc",
+    "lavender": "#bc93ff",
+    "orchid": "#ee79d1",
+    "cyan": "#00c7fc",
     "mint": "#A9FFB4",
     "red": "#ef5350",
     "cream": "#FEF5ED"
@@ -18,9 +23,7 @@
   },
   "upgrade": {
     "auto": false,
-    "notice": false,
-    "interval": "168h",
-    "source": "cdn"
+    "notice": false
   },
   "shell_integration": true,
   "streaming": 100,
@@ -64,9 +67,9 @@
           "options": {
             "display_host": true
           },
-          "leading_diamond": "<#ff70a6> \ue200 </>",
+          "leading_diamond": "<p:hotpink> \ue200 </>",
           "template": "{{ .UserName }} <p:white>on</> {{ .HostName }}",
-          "foreground": "#ffbebc",
+          "foreground": "p:peach",
           "type": "session",
           "style": "diamond"
         },
@@ -75,7 +78,7 @@
             "time_format": "Monday <p:white>at</> 15:04"
           },
           "template": " {{ .CurrentDate | date .Format }} ",
-          "foreground": "#bc93ff",
+          "foreground": "p:lavender",
           "type": "time",
           "style": "diamond"
         },
@@ -88,7 +91,7 @@
             "native_status": true
           },
           "template": " {{ .UpstreamIcon }}{{ .HEAD }}{{if .BranchStatus }} {{ .BranchStatus }}{{ end }}{{ if .Working.Changed }} \uf044 {{ .Working.String }}{{ end }}{{ if and (.Working.Changed) (.Staging.Changed) }} |{{ end }}{{ if .Staging.Changed }} \uf046 {{ .Staging.String }}{{ end }}{{ if gt .StashCount 0 }} \ueb4b {{ .StashCount }}{{ end }} ",
-          "foreground": "#ee79d1",
+          "foreground": "p:orchid",
           "type": "git",
           "style": "diamond"
         },
@@ -228,7 +231,7 @@
             "style": "dallas",
             "threshold": 500
           },
-          "template": " {{ .FormattedMs }}s <p:white>\ue601</>",
+          "template": " {{ .FormattedMs }} <p:white>\ue601</>",
           "foreground": "p:mint",
           "type": "executiontime",
           "style": "diamond"
@@ -243,7 +246,7 @@
         },
         {
           "template": " <p:white>MEM:</> {{ round .PhysicalPercentUsed .Precision }}% ({{ round (div ((sub .PhysicalTotalMemory .PhysicalAvailableMemory)|float64) 1073741824.0) 1 }}/{{ round (div .PhysicalTotalMemory 1073741824.0) 1 }}GB)",
-          "foreground": "#94ffa2",
+          "foreground": "p:mint",
           "type": "sysinfo",
           "style": "diamond"
         }
@@ -261,7 +264,7 @@
             "max_depth": 3,
             "style": "agnoster_short"
           },
-          "leading_diamond": "<#00c7fc> \ue285 </><p:pink>{</>",
+          "leading_diamond": "<p:cyan> \ue285 </><p:pink>{</>",
           "trailing_diamond": "<p:pink>}</>",
           "template": " \ue5ff {{ .Path }} ",
           "foreground": "p:pink",
