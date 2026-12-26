@@ -8,12 +8,14 @@
  * Features:
  *  - Dynamically discovers installed plugins via `agy plugin list --json`
  *    (with fallback to scanning ~/.gemini/config/plugins/*\/plugin.json).
- *  - Updates marketplace plugins via `agy plugin install <name>@<source>`.
- *  - Updates git-backed local plugins via `git pull --ff-only`.
+ *  - Reads each plugin's `repository` field from `plugin.json` to check GitHub releases.
+ *  - Updates plugins directly from GitHub (NOT from marketplace) only when a newer
+ *    version is available.
+ *  - Updates git-backed local plugins via `git pull --ff-only`, or clones the release
+ *    tag into a temp directory and runs `agy plugin install <dir>`.
  *  - Preserves each plugin's enabled/disabled state across reinstalls.
- *  - Checks GitHub repository metadata in --check / --dry-run mode.
  *  - Optionally validates updated plugins via `agy plugin validate`.
- *  - Zero external dependencies (requires Node.js 18+).
+ *  - Zero external dependencies (requires Node.js 18+ and git).
  *
  * Usage:
  *  node update-plugins.js [options]
@@ -165,12 +167,21 @@ function listInstalledPlugins() {
 }
 
 /**
+ * Extracts a normalized clone URL from a `plugin.json` repository field.
+ */
+function getRepoUrl(repoField) {
+  const raw = typeof repoField === 'string'
+    ? repoField.trim()
+    : (repoField && typeof repoField.url === 'string' ? repoField.url.trim() : '');
+  if (!raw) return null;
+  return raw.replace(/^git\+/i, '');
+}
+
+/**
  * Extracts GitHub "owner/repo" from a repository URL or object.
  */
 function parseGitHubRepo(repoField) {
-  const raw = typeof repoField === 'string'
-    ? repoField
-    : (repoField && typeof repoField.url === 'string' ? repoField.url : '');
+  const raw = getRepoUrl(repoField);
   if (!raw) return null;
   const match = raw.match(/github\.com[/:]([^/\s]+)\/([^/\s#?]+?)(?:\.git)?\/?$/i);
   if (!match) return null;
@@ -179,8 +190,9 @@ function parseGitHubRepo(repoField) {
 
 /**
  * Checks latest GitHub release tag (best-effort, non-fatal).
+ * Returns { version, tagName } or null.
  */
-async function fetchLatestGitHubVersion(ownerRepo) {
+async function fetchLatestGitHubRelease(ownerRepo) {
   if (!ownerRepo || typeof fetch !== 'function') return null;
   try {
     const res = await fetch(`https://api.github.com/repos/${ownerRepo}/releases/latest`, {
@@ -193,8 +205,12 @@ async function fetchLatestGitHubVersion(ownerRepo) {
     if (!res.ok) return null;
     const data = await res.json();
     if (data && typeof data.tag_name === 'string') {
-      const m = data.tag_name.match(/(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)$/);
-      return m ? m[1] : data.tag_name.replace(/^v/i, '');
+      const tagName = data.tag_name.trim();
+      const m = tagName.match(/(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)$/);
+      return {
+        tagName,
+        version: m ? m[1] : tagName.replace(/^v/i, '')
+      };
     }
   } catch {}
   return null;
@@ -221,21 +237,72 @@ function getTargetId(plugin) {
   return plugin.source ? `${plugin.name}@${plugin.source}` : plugin.name;
 }
 
-function updateMarketplacePlugin(plugin) {
-  const target = getTargetId(plugin);
-  const res = runAgy(['plugin', 'install', target]);
-  if (res.status !== 0) {
-    const rawMsg = res.stderr || res.stdout || `exit code ${res.status}`;
-    const isLocked = /plugin is in use by another process|Access is denied/i.test(rawMsg);
-    return {
-      ok: false,
-      action: isLocked ? 'locked' : 'marketplace-install',
-      message: isLocked
-        ? 'plugin directory is locked by a running agy/Antigravity process; close other sessions and retry'
-        : rawMsg
-    };
+function hasPluginManifest(dir) {
+  const candidates = [
+    path.join(dir, 'plugin.json'),
+    path.join(dir, '.antigravity-plugin', 'plugin.json'),
+    path.join(dir, '.gemini-plugin', 'plugin.json'),
+    path.join(dir, '.claude-plugin', 'plugin.json'),
+    path.join(dir, 'gemini-extension.json')
+  ];
+  return candidates.some(p => fs.existsSync(p));
+}
+
+function findPluginInstallDir(repoDir, pluginName) {
+  if (hasPluginManifest(repoDir)) return repoDir;
+  const subCandidates = [
+    path.join(repoDir, pluginName),
+    path.join(repoDir, 'plugins', pluginName)
+  ];
+  for (const dir of subCandidates) {
+    if (hasPluginManifest(dir)) return dir;
   }
-  return { ok: true, action: 'marketplace-install', message: res.stdout || 'ok' };
+  return repoDir;
+}
+
+function updateFromGitHub(plugin, repoUrl, releaseInfo) {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-plugin-update-'));
+  const cloneDir = path.join(tmpRoot, 'repo');
+
+  try {
+    const cloneArgs = ['clone', '--depth', '1'];
+    if (releaseInfo?.tagName) {
+      cloneArgs.push('--branch', releaseInfo.tagName);
+    }
+    cloneArgs.push(repoUrl, cloneDir);
+
+    let cloneRes = runCmd('git', cloneArgs);
+    if (cloneRes.status !== 0 && releaseInfo?.tagName) {
+      try { fs.rmSync(cloneDir, { recursive: true, force: true }); } catch {}
+      cloneRes = runCmd('git', ['clone', '--depth', '1', repoUrl, cloneDir]);
+    }
+
+    if (cloneRes.status !== 0) {
+      return {
+        ok: false,
+        action: 'github-clone',
+        message: cloneRes.stderr || cloneRes.stdout || `git clone failed (exit ${cloneRes.status})`
+      };
+    }
+
+    const installDir = findPluginInstallDir(cloneDir, plugin.name);
+    const res = runAgy(['plugin', 'install', installDir]);
+    if (res.status !== 0) {
+      const rawMsg = res.stderr || res.stdout || `exit code ${res.status}`;
+      const isLocked = /plugin is in use by another process|Access is denied/i.test(rawMsg);
+      return {
+        ok: false,
+        action: isLocked ? 'locked' : 'github-install',
+        message: isLocked
+          ? 'plugin directory is locked by a running agy/Antigravity process; close other sessions and retry'
+          : rawMsg
+      };
+    }
+
+    return { ok: true, action: 'github-install', message: res.stdout || 'ok' };
+  } finally {
+    try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
 }
 
 function updateGitPlugin(plugin) {
@@ -336,16 +403,22 @@ async function main() {
 
   for (const plugin of plugins) {
     const isGit = fs.existsSync(path.join(plugin.path, '.git'));
+    const repoUrl = getRepoUrl(plugin.manifest?.repository);
     const repoSlug = parseGitHubRepo(plugin.manifest?.repository);
     const beforeVer = plugin.version || plugin.manifest?.version || 'unknown';
     const stateLabel = plugin.enabled === null ? 'unknown' : (plugin.enabled ? 'enabled' : 'disabled');
-    const sourceLabel = plugin.source || (isGit ? 'git' : 'local');
+    const sourceLabel = repoSlug ? `github:${repoSlug}` : (isGit ? 'git' : 'local');
+
+    const releaseInfo = await fetchLatestGitHubRelease(repoSlug);
+    const latestGh = releaseInfo ? releaseInfo.version : null;
+    let cmp = null;
+    if (latestGh && beforeVer !== 'unknown') {
+      cmp = compareVersions(beforeVer, latestGh);
+    }
 
     if (CHECK_ONLY) {
-      const latestGh = await fetchLatestGitHubVersion(repoSlug);
       let status = 'installed';
-      if (latestGh && beforeVer !== 'unknown') {
-        const cmp = compareVersions(beforeVer, latestGh);
+      if (cmp !== null) {
         status = cmp < 0 ? 'update-available' : (cmp === 0 ? 'up-to-date' : 'ahead');
       }
 
@@ -355,30 +428,50 @@ async function main() {
         enabled: plugin.enabled,
         version: beforeVer,
         latestGitHubRelease: latestGh,
+        latestTag: releaseInfo ? releaseInfo.tagName : null,
         repo: repoSlug,
+        repoUrl,
         isGit,
         status
       });
 
       const ghNote = latestGh
         ? (status === 'update-available'
-            ? `${C.yellow}latest repo release: ${latestGh}${C.reset}`
+            ? `${C.yellow}update available: ${latestGh} (${releaseInfo.tagName})${C.reset}`
             : `${C.green}repo release: ${latestGh}${C.reset}`)
         : `${C.dim}no GitHub release tag${C.reset}`;
       log(`• ${C.bold}${plugin.name}${C.reset} ${C.cyan}${beforeVer}${C.reset} ${C.dim}[${stateLabel}, ${sourceLabel}]${C.reset} — ${ghNote}`);
       continue;
     }
 
-    // Perform update
-    log(`→ Updating ${C.bold}${plugin.name}${C.reset} ${C.dim}(${beforeVer}, ${stateLabel}, ${sourceLabel})${C.reset}...`);
+    // Perform update from GitHub only (never from marketplace)
+    if (cmp !== null && cmp >= 0) {
+      results.push({
+        name: plugin.name,
+        source: sourceLabel,
+        enabled: plugin.enabled,
+        beforeVersion: beforeVer,
+        afterVersion: beforeVer,
+        latestGitHubRelease: latestGh,
+        action: 'none',
+        status: 'up-to-date',
+        message: 'Already at latest GitHub release'
+      });
+      log(`• ${C.bold}${plugin.name}${C.reset} ${C.dim}(${beforeVer}, ${stateLabel}, ${sourceLabel})${C.reset} — ${C.green}✔ up-to-date${C.reset}`);
+      continue;
+    }
+
+    log(`→ Updating ${C.bold}${plugin.name}${C.reset} ${C.dim}(${beforeVer}${latestGh ? ` → ${latestGh}` : ''}, ${stateLabel}, ${sourceLabel})${C.reset}...`);
 
     let outcome;
     if (isGit) {
       outcome = updateGitPlugin(plugin);
-    } else if (plugin.source && discovery.viaAgy) {
-      outcome = updateMarketplacePlugin(plugin);
+    } else if (repoUrl && releaseInfo) {
+      outcome = updateFromGitHub(plugin, repoUrl, releaseInfo);
+    } else if (!repoUrl) {
+      outcome = { ok: false, action: 'skipped', message: 'No repository URL in plugin.json' };
     } else {
-      outcome = { ok: false, action: 'skipped', message: 'No marketplace source or .git repo found' };
+      outcome = { ok: false, action: 'skipped', message: `No GitHub release tag found for ${repoSlug || repoUrl}` };
     }
 
     let afterVer = beforeVer;
