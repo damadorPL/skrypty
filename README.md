@@ -10,6 +10,6 @@ Zbiór pomocniczych skryptów (Python, PowerShell, Bash, JavaScript / Node.js) o
 | `cleanup/` | Windows | Wrapper CLI (`cleanup-apps-and-caches.mjs`) wywołujący zunifikowany silnik z `skills/cleanup-obsolete-apps/` z włączonym skanowaniem cache | [cleanup/README.md](cleanup/README.md) |
 | `cloudflare/` | Cross-platform | Szablon i skrypt wdrażający ustawienia Cloudflare dla WordPress (`apply-wp-settings.js`) | [cloudflare/README.md](cloudflare/README.md) |
 | `linux/` | Linux (Debian/Ubuntu) | Alias aktualizacji APT (`.bash_aliases`) oraz usuwanie starych jąder (`remove_old_kernels.sh`) | [linux/README.md](linux/README.md) |
-| `powershell/` | Windows | Kompletne środowisko PowerShell 7 + Oh My Posh (`setup.ps1`, profil, motyw `damador_shell.omp.json`, `powershell.config.json`) oraz skrypty aktualizacji (`update.ps1`, `php-composer.ps1`) | [powershell/README.md](powershell/README.md) |
+| `powershell/` | Windows | Kompletne środowisko PowerShell 7 + Oh My Posh (`setup.ps1`, profil, motyw `damador_shell.omp.json`, `powershell.config.json`) oraz skrypty aktualizacji (`common.ps1`, `update.ps1`, `php-composer.ps1`) | [powershell/README.md](powershell/README.md) |
 | `python/` | Windows | Wykrywanie instalacji Pythona, czyszczenie środowisk (`clean_pip_env.py`) i aktualizacja `pip` (`update_pip.py`) | [python/README.md](python/README.md) |
 | `skills/` | Windows | Skille agentowe (`cleanup-obsolete-apps/` — audyt i bezpieczne usuwanie starych wersji aplikacji) | [skills/README.md](skills/README.md) |

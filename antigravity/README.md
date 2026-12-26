@@ -128,10 +128,10 @@ node statusline.js --test --ascii
 > **Cross-platform (Windows / macOS / Linux)** — wymaga środowiska Node.js (v18+).
 
 Skrypt aktualizujący zainstalowane wtyczki współdzielone przez **Google Antigravity CLI (`agy`)** oraz **Antigravity IDE** (`~/.gemini/config/plugins/`). Ponieważ `agy plugin` nie posiada wbudowanej komendy `update`, skrypt dynamicznie pobiera listę zainstalowanych wtyczek (`agy plugin list --json`) i używa pola `repository` z pliku `plugin.json` każdej wtyczki:
-- **Sprawdzanie wersji (`--check`)** — wyświetla porównanie `Marketplace: <ver> / Git: <ver>` (lub `Installed: <ver> / Git: <ver>`) względem najnowszego tagu release na GitHub (również z prefiksami typu `chrome-devtools-mcp-v1.17.0`).
-- **Aktualizacja wyłącznie z GitHub (bez marketplace)** — pobiera i instaluje nową wersję tylko wtedy, gdy wydanie na GitHub jest nowsze niż zainstalowane.
-- **Lokalne wtyczki Git** — aktualizacja przez `git pull --ff-only`.
-- **Wtyczki bez `.git` (w tym zainstalowane z marketplace)** — płytki klon tagu release (`git clone --depth 1 --branch <tag>`) do katalogu tymczasowego i instalacja przez `agy plugin install <dir>`.
+- **Sprawdzanie wersji (`--check`)** — wyświetla porównanie `Marketplace: <ver> / Git: <ver>` (lub `Installed: <ver> / Git: <ver>`) względem najnowszego tagu release na GitHub (SemVer 2.0.0 z obsługą prerelease oraz prefiksów typu `chrome-devtools-mcp-v1.17.0`), a dla lokalnych wtyczek Git bez release sprawdza `git fetch` / `HEAD..@{u}`.
+- **Aktualizacja wyłącznie z GitHub (bez marketplace)** — pobiera i instaluje nową wersję tylko wtedy, gdy wydanie na GitHub (lub upstream Git) jest nowsze niż zainstalowane; wspiera `GITHUB_TOKEN`/`GH_TOKEN` i ostrzega przy limitach API GitHub (403/429).
+- **Lokalne wtyczki Git** — aktualizacja przez `git pull --ff-only` (z wykrywaniem zmian nawet bez podbicia wersji w `plugin.json`).
+- **Wtyczki bez `.git` (w tym zainstalowane z marketplace)** — płytki klon tagu release (`git clone --depth 1 --branch <tag>`) do katalogu tymczasowego i instalacja przez `agy plugin install <dir>` (na Windows z fallbackiem `agy.cmd`).
 - **Zachowanie stanu `enabled`/`disabled`** — po reinstalacji przywraca poprzedni stan wtyczki.
 
 ### Opcje
