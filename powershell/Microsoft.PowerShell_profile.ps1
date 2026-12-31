@@ -98,7 +98,7 @@ if ($Host.Name -match 'ConsoleHost|Visual Studio Code Host' -and -not [Console]:
         Set-PSReadLineKeyHandler -Key UpArrow -Function HistorySearchBackward
         Set-PSReadLineKeyHandler -Key DownArrow -Function HistorySearchForward
         Set-PSReadLineKeyHandler -Key Tab -Function MenuComplete
-        Set-PSReadLineKeyHandler -Chord 'Ctrl+Shift+D' `
+        Set-PSReadLineKeyHandler -Chord 'Shift+Delete' `
             -BriefDescription 'DeleteFromHistory' `
             -LongDescription 'Remove the current command line from PSReadLine history file and session' `
             -ScriptBlock {
