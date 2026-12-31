@@ -1,4 +1,4 @@
-﻿# Keep $? = $false on native non-zero exit codes without throwing NativeCommandExitException
+# Keep $? = $false on native non-zero exit codes without throwing NativeCommandExitException
 $PSNativeCommandUseErrorActionPreference = $false
 
 # Only run interactive configuration in interactive shells
@@ -98,6 +98,59 @@ if ($Host.Name -match 'ConsoleHost|Visual Studio Code Host' -and -not [Console]:
         Set-PSReadLineKeyHandler -Key UpArrow -Function HistorySearchBackward
         Set-PSReadLineKeyHandler -Key DownArrow -Function HistorySearchForward
         Set-PSReadLineKeyHandler -Key Tab -Function MenuComplete
+        Set-PSReadLineKeyHandler -Chord 'Ctrl+Shift+D' `
+            -BriefDescription 'DeleteFromHistory' `
+            -LongDescription 'Remove the current command line from PSReadLine history file and session' `
+            -ScriptBlock {
+                $line = ''
+                $cursor = 0
+                [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
+
+                if ([string]::IsNullOrWhiteSpace($line)) {
+                    return
+                }
+
+                $historyPath = (Get-PSReadLineOption).HistorySavePath
+                if (-not $historyPath -or -not (Test-Path -LiteralPath $historyPath)) {
+                    return
+                }
+
+                $trimmedTarget = $line.Trim()
+                $allHistory = [System.IO.File]::ReadAllLines($historyPath)
+                $updated = [string[]]($allHistory | Where-Object { $_ -ne $line -and $_.Trim() -ne $trimmedTarget })
+                $removedCount = $allHistory.Count - $updated.Count
+
+                if ($removedCount -eq 0) {
+                    [Console]::WriteLine("`nNo matching history entry found for: $line")
+                    [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
+                    return
+                }
+
+                [System.IO.File]::WriteAllLines($historyPath, $updated)
+                if ($script:_savedHistorySet) {
+                    [void]$script:_savedHistorySet.Remove($trimmedTarget)
+                }
+
+                $opts = Get-PSReadLineOption
+                $origSaveStyle = $opts.HistorySaveStyle
+                $origAddHandler = $opts.AddToHistoryHandler
+                Set-PSReadLineOption -HistorySaveStyle SaveNothing -AddToHistoryHandler { 'MemoryOnly' }
+                try {
+                    [Microsoft.PowerShell.PSConsoleReadLine]::ClearHistory()
+                    foreach ($entry in $updated) {
+                        if (-not [string]::IsNullOrEmpty($entry)) {
+                            [Microsoft.PowerShell.PSConsoleReadLine]::AddToHistory($entry)
+                        }
+                    }
+                }
+                finally {
+                    Set-PSReadLineOption -HistorySaveStyle $origSaveStyle -AddToHistoryHandler $origAddHandler
+                }
+
+                [Microsoft.PowerShell.PSConsoleReadLine]::RevertLine()
+                [Console]::WriteLine("`nRemoved $removedCount history entry/entries: $line")
+                [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
+            }
 
         $script:_ignoredHistoryCommands = [System.Collections.Generic.HashSet[string]]::new(
             [string[]]@('ls', 'dir', 'cd', 'pwd', 'cls', 'clear', 'exit', 'history'),
